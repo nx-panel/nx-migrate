@@ -151,6 +151,26 @@ func TestUnauthorisedIsRefused(t *testing.T) {
 	}
 }
 
+// The Persian face ships inside the binary: the stylesheet names it beside
+// itself and the asset route answers it, so the wizard asks no other host.
+func TestPersianFontIsServed(t *testing.T) {
+	_, ts := newServer(t)
+	for path, want := range map[string]string{
+		"/assets/app.css":         `src: url("vazirmatn.woff2") format("woff2")`,
+		"/assets/vazirmatn.woff2": "wOF2",
+	} {
+		res, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || !strings.Contains(string(raw), want) {
+			t.Errorf("%s: status %d, lacks %q", path, res.StatusCode, want)
+		}
+	}
+}
+
 // A form posted from another page in the same browser cannot set a custom
 // header, so requiring one is the whole CSRF story for a loopback tool.
 func TestMutatingCallsNeedTheWizardHeader(t *testing.T) {

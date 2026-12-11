@@ -1,5 +1,18 @@
 /* The wizard's whole stylesheet. No build step: this file is what ships. */
 
+/* Vazirmatn 33.0.3 (SIL OFL 1.1, OFL-vazirmatn.txt), embedded beside this file:
+   the wizard runs on the operator's machine and fetches nothing from another
+   host. The range keeps it to Arabic script, so it can come first in the
+   stack and Latin text never downloads it. */
+@font-face {
+  font-family: Vazirmatn;
+  src: url("vazirmatn.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F;
+}
+
 :root {
   color-scheme: light dark;
   --bg: #f6f7f9;
@@ -47,7 +60,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 15px/1.6 system-ui, "Segoe UI", Vazirmatn, Tahoma, sans-serif;
+  font: 15px/1.6 Vazirmatn, system-ui, "Segoe UI", Tahoma, sans-serif;
 }
 
 /* ── chrome ─────────────────────────────────────────────────────── */
