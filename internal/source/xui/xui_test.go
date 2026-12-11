@@ -43,7 +43,7 @@ func fixture(t *testing.T) string {
 		reset_day INTEGER, last_online INTEGER)`)
 
 	vlessSettings := `{"clients":[
-		{"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","email":"ali","flow":"xtls-rprx-vision","subId":"sub-ali","limitIp":2,"totalGB":0,"expiryTime":0,"enable":true},
+		{"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","email":"ali","flow":"xtls-rprx-vision","subId":"sub-ali","limitIp":2,"totalGB":0,"expiryTime":0,"enable":true,"created_at":1740000000000},
 		{"id":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","email":"reza kh","subId":"sub-reza","limitIp":0,"totalGB":0,"expiryTime":-2592000000,"enable":true}
 	],"decryption":"none"}`
 	realityStream := `{"network":"tcp","security":"reality","realitySettings":{
@@ -52,7 +52,7 @@ func fixture(t *testing.T) string {
 	exec(`INSERT INTO inbounds (id, remark, enable, listen, port, protocol, settings, stream_settings, tag, sniffing)
 		VALUES (1,'reality 443',1,'',443,'vless',?,?,'inbound-443','{"enabled":true}')`, vlessSettings, realityStream)
 
-	trojanSettings := `{"clients":[{"password":"trojan-pass","email":"ali"}]}`
+	trojanSettings := `{"clients":[{"password":"trojan-pass","email":"ali","created_at":1735000000000}]}`
 	wsStream := `{"network":"ws","security":"tls","wsSettings":{"path":"/ws","headers":{"Host":"cdn.example.com"}},
 		"tlsSettings":{"serverName":"cdn.example.com","alpn":["h2","http/1.1"],
 		"certificates":[{"certificateFile":"/etc/ssl/f.crt","keyFile":"/etc/ssl/f.key"}]}}`
@@ -343,5 +343,18 @@ func TestSubscriptionAddressIsOffered(t *testing.T) {
 	it := find(t, b, "sublink:sub.example.com|443|/sub|")
 	if it.Kind != bundle.KindSubLink || it.Severity == bundle.SevBlocked {
 		t.Errorf("item = %+v", it)
+	}
+}
+
+// 3x-ui stamps each client's created_at in milliseconds, once per inbound the
+// customer is on. The account is as old as its first appearance; one with no
+// stamp (an older 3x-ui) leaves the date to the panel.
+func TestCreatedAtIsTheEarliestAppearance(t *testing.T) {
+	b := read(t)
+	if got := payload(t, find(t, b, "client:ali"))["createdAt"]; got != float64(1735000000) {
+		t.Errorf("ali createdAt = %v, want 1735000000 (the trojan inbound's, the earlier one)", got)
+	}
+	if got, ok := payload(t, find(t, b, "client:reza kh"))["createdAt"]; ok {
+		t.Errorf("reza has no created_at in the source, but the payload carries %v", got)
 	}
 }

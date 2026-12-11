@@ -79,6 +79,9 @@ type Account struct {
 	// same client on two inbounds is one customer.
 	TelegramID string
 	Comment    string
+	// CreatedAt is the earliest created_at among its appearances: the
+	// customer existed from the first inbound they were put on.
+	CreatedAt int64
 	// Peer marks an email that names a WireGuard peer, which arrives on its
 	// endpoint. Once WireGuard peers became clients, each got a traffic row
 	// too, and without this they would read as accounts with no credentials.
@@ -139,6 +142,9 @@ func (a Accounts) Merge(clients []convert.XrayClient, protocol, inboundItem stri
 		}
 		if acc.Comment == "" {
 			acc.Comment = c.Comment
+		}
+		if c.CreatedAt > 0 && (acc.CreatedAt == 0 || c.CreatedAt < acc.CreatedAt) {
+			acc.CreatedAt = c.CreatedAt
 		}
 		if c.LimitIP > acc.LimitIP {
 			acc.LimitIP = c.LimitIP
@@ -463,6 +469,7 @@ func Clients(b *bundle.Bundle, db *sqlitex.DB, settings map[string]string, accou
 			Up:        t.Int("up"),
 			Down:      t.Int("down"),
 			OnlineAt:  convert.MillisToUnix(t.Int("last_online")),
+			CreatedAt: a.CreatedAt,
 		}
 		if a.Enable != nil {
 			c.Enable = *a.Enable

@@ -76,6 +76,10 @@ type Client struct {
 	Desc     string
 	Remark   string
 	OnlineAt int64
+	// CreatedAt is when the old panel created the account (unix seconds), so
+	// the account keeps its age in NX instead of reading as made on the day
+	// of the import. 0 is "the source does not say", and the panel stamps it.
+	CreatedAt int64
 
 	// Contact is the customer's own details on the NX side: telegram_id,
 	// email and phone, plus whatever else a source keeps about a person. Every
@@ -246,6 +250,9 @@ func ClientItem(c Client, namer *normalize.Namer) bundle.Item {
 	if c.ActivatedAt > 0 {
 		payload["activatedAt"] = c.ActivatedAt
 	}
+	if c.CreatedAt > 0 {
+		payload["createdAt"] = c.CreatedAt
+	}
 	if c.NextReset > 0 && c.AutoReset {
 		payload["nextReset"] = c.NextReset
 	}
@@ -310,6 +317,9 @@ func ClientItem(c Client, namer *normalize.Namer) bundle.Item {
 	it.Set("used", bytesLabel(c.Up+c.Down))
 	it.Set("expires", expiryLabel(c))
 	it.Set("enabled", yesNo(c.Enable))
+	if c.CreatedAt > 0 {
+		it.Set("created", time.Unix(c.CreatedAt, 0).UTC().Format("2006-01-02"))
+	}
 	if c.UUID != "" {
 		it.Set("uuid", c.UUID)
 	}
@@ -414,6 +424,51 @@ func MillisToUnix(ms int64) int64 {
 		return 0
 	}
 	return ms / 1000
+}
+
+// Created turns a source panel's creation timestamp into what Client.CreatedAt
+// holds: unix seconds, whether the panel counted in seconds or milliseconds,
+// and 0 for a value that cannot be a creation date — before 2000, or later than
+// now, which only a wrong clock or a wrong unit produces. A date the panel
+// would show the operator as "created next year" is worse than none.
+func Created(v int64) int64 {
+	if v > 1e12 {
+		v /= 1000
+	}
+	if v < 946684800 || v > time.Now().Unix()+86400 {
+		return 0
+	}
+	return v
+}
+
+// Stamp reads a timestamp from a panel API however it is spelled: unix seconds
+// or milliseconds, RFC 3339, or the zone-less ISO datetime Python panels write
+// for a naive UTC value. Unlike a time.Time field it never fails the decode: a
+// spelling it does not know reads as 0, so one odd date cannot cost a whole
+// page of accounts.
+type Stamp int64
+
+func (s *Stamp) UnmarshalJSON(b []byte) error {
+	*s = 0
+	var n json.Number
+	if json.Unmarshal(b, &n) == nil {
+		if f, err := n.Float64(); err == nil {
+			*s = Stamp(f)
+		}
+		return nil
+	}
+	var str string
+	if json.Unmarshal(b, &str) != nil {
+		return nil
+	}
+	str = strings.TrimSpace(str)
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999", "2006-01-02T15:04:05", "2006-01-02 15:04:05.999999", "2006-01-02 15:04:05"} {
+		if t, err := time.Parse(layout, str); err == nil {
+			*s = Stamp(t.Unix())
+			return nil
+		}
+	}
+	return nil
 }
 
 // ApplyResetStrategy maps a source panel's reset strategy onto NX's cycle.

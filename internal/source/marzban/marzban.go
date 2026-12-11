@@ -454,11 +454,14 @@ type marzbanUser struct {
 	Expire      flexTime                  `json:"expire"`
 	Proxies     map[string]map[string]any `json:"proxies"`
 	// PasarGuard renamed proxies; same shape, one entry per protocol.
-	ProxySettings   map[string]map[string]any    `json:"proxy_settings"`
-	Inbounds        map[string][]string          `json:"inbounds"`
-	Note            string                       `json:"note"`
-	OnlineAt        *time.Time                   `json:"online_at"`
-	CreatedAt       *time.Time                   `json:"created_at"`
+	ProxySettings map[string]map[string]any `json:"proxy_settings"`
+	Inbounds      map[string][]string       `json:"inbounds"`
+	Note          string                    `json:"note"`
+	// Stamps, not time.Time: Marzban writes these as zone-less ISO
+	// datetimes, which time.Time refuses — and one refused value fails the
+	// whole page of accounts.
+	OnlineAt        convert.Stamp                `json:"online_at"`
+	CreatedAt       convert.Stamp                `json:"created_at"`
 	SubscriptionURL string                       `json:"subscription_url"`
 	OnHoldDuration  *int64                       `json:"on_hold_expire_duration"`
 	ResetStrategy   string                       `json:"data_limit_reset_strategy"`
@@ -671,9 +674,10 @@ func userItem(b *bundle.Bundle, u marzbanUser, names *normalize.Namer, admins ma
 		// Not started yet: NX spells this as Duration with no ActivatedAt.
 		c.Duration, c.Expiry = *u.OnHoldDuration, 0
 	}
-	if u.OnlineAt != nil {
-		c.OnlineAt = u.OnlineAt.Unix()
+	if u.OnlineAt > 0 {
+		c.OnlineAt = int64(u.OnlineAt)
 	}
+	c.CreatedAt = convert.Created(int64(u.CreatedAt))
 	convert.ApplyResetStrategy(&c, u.ResetStrategy, 0)
 
 	proxies := u.Proxies

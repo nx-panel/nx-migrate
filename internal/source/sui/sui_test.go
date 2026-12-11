@@ -63,7 +63,7 @@ func fixture(t *testing.T) string {
 		"shadowsocks":{"name":"ali","password":"other-secret","method":"aes-128-gcm"}}`
 	exec(`INSERT INTO clients (id, enable, name, config, inbounds, volume, expiry, down, up,
 		"desc", "group", remark, created_at, online_at, delay_start, auto_reset, reset_days, next_reset, total_up, total_down)
-		VALUES (1,1,'ali',?,'[1]',107374182400,1772323200,500,700,'note','vip','r',1,2,0,1,30,0,0,0)`, cfg)
+		VALUES (1,1,'ali',?,'[1]',107374182400,1772323200,500,700,'note','vip','r',1740000000,2,0,1,30,0,0,0)`, cfg)
 	// A second client whose lifetime has not begun, and whose name needs work.
 	exec(`INSERT INTO clients (id, enable, name, config, inbounds, volume, expiry, down, up,
 		"desc", "group", remark, created_at, online_at, delay_start, auto_reset, reset_days, next_reset, total_up, total_down)
@@ -310,4 +310,16 @@ func notesMention(it bundle.Item, sub string) bool {
 		}
 	}
 	return false
+}
+
+// s-ui's created_at is unix seconds and arrives as the account's createdAt; a
+// value that cannot be a date (the 1 an old row holds) leaves it to the panel.
+func TestCreatedAtCarried(t *testing.T) {
+	b := read(t)
+	if got := payload(t, find(t, b, "client:1"))["createdAt"]; got != float64(1740000000) {
+		t.Errorf("client 1 createdAt = %v, want 1740000000", got)
+	}
+	if got, ok := payload(t, find(t, b, "client:2"))["createdAt"]; ok {
+		t.Errorf("client 2 holds created_at=1, which is no date, but the payload carries %v", got)
+	}
 }

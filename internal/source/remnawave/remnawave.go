@@ -56,13 +56,14 @@ type user struct {
 	Email                string      `json:"email"`
 	// The customer's Telegram id, when the install fills it in. Read as a
 	// number or a string, because the API has spelled it both ways.
-	TelegramID      json.Number `json:"telegramId"`
-	HwidDeviceLimit *int        `json:"hwidDeviceLimit"`
-	TrojanPassword  string      `json:"trojanPassword"`
-	VlessUUID       string      `json:"vlessUuid"`
-	SsPassword      string      `json:"ssPassword"`
-	OnlineAt        *time.Time  `json:"onlineAt"`
-	SubscriptionURL string      `json:"subscriptionUrl"`
+	TelegramID      json.Number   `json:"telegramId"`
+	HwidDeviceLimit *int          `json:"hwidDeviceLimit"`
+	TrojanPassword  string        `json:"trojanPassword"`
+	VlessUUID       string        `json:"vlessUuid"`
+	SsPassword      string        `json:"ssPassword"`
+	OnlineAt        *time.Time    `json:"onlineAt"`
+	CreatedAt       convert.Stamp `json:"createdAt"`
+	SubscriptionURL string        `json:"subscriptionUrl"`
 	UserTraffic     *struct {
 		UsedTrafficBytes int64      `json:"usedTrafficBytes"`
 		OnlineAt         *time.Time `json:"onlineAt"`
@@ -189,6 +190,7 @@ func userItem(u user, names *normalize.Namer) bundle.Item {
 	if u.OnlineAt != nil {
 		c.OnlineAt = u.OnlineAt.Unix()
 	}
+	c.CreatedAt = convert.Created(int64(u.CreatedAt))
 	convert.ApplyResetStrategy(&c, u.TrafficLimitStrategy, 0)
 	// The customer's own details. This panel has had them all along; until
 	// NX had a column for them the importer read the email, showed it in

@@ -421,6 +421,9 @@ func readClients(b *bundle.Bundle, db *sqlitex.DB, settings map[string]string, i
 			Group:    r.Str("group"),
 			Remark:   r.Str("remark"),
 			OnlineAt: r.Int("online_at"),
+			// s-ui stamps created_at itself; Created drops a value that cannot
+			// be a date, which older rows hold.
+			CreatedAt: convert.Created(r.Int("created_at")),
 
 			AutoReset: r.Bool("auto_reset"),
 			ResetDays: int(r.Int("reset_days")),

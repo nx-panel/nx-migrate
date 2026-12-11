@@ -68,6 +68,9 @@ type XrayClient struct {
 	// NX had somewhere to put them.
 	TelegramID string
 	Comment    string
+	// CreatedAt is the client's created_at (3x-ui 2.6 and later stamp one, in
+	// milliseconds), already through Created: unix seconds, 0 if absent.
+	CreatedAt int64
 }
 
 // ProtocolFor maps an Xray/3x-ui inbound protocol onto a sing-box inbound type.
@@ -234,6 +237,7 @@ func clientsFrom(protocol string, settings Obj) []XrayClient {
 			// tgId is a string in some forks and a number in others.
 			TelegramID: numericOrString(c["tgId"]),
 			Comment:    str(c["comment"]),
+			CreatedAt:  Created(int64(num(c["created_at"]))),
 		}
 		cl.TotalBytes = int64(num(c["totalGB"])) // 3x-ui stores bytes despite the name
 		if v, ok := c["enable"].(bool); ok {

@@ -42,23 +42,25 @@ func init() {
 type reader struct{}
 
 type user struct {
-	ID              int        `json:"id"`
-	Username        string     `json:"username"`
-	Key             string     `json:"key"`
-	Enabled         bool       `json:"enabled"`
-	Activated       bool       `json:"activated"`
-	ExpireStrategy  string     `json:"expire_strategy"`
-	ExpireDate      *time.Time `json:"expire_date"`
-	UsageDuration   *int64     `json:"usage_duration"`
-	DataLimit       *int64     `json:"data_limit"`
-	ResetStrategy   string     `json:"data_limit_reset_strategy"`
-	UsedTraffic     int64      `json:"used_traffic"`
-	IPLimit         int        `json:"ip_limit"`
-	Note            string     `json:"note"`
-	OnlineAt        *time.Time `json:"online_at"`
-	SubscriptionURL string     `json:"subscription_url"`
-	OwnerUsername   string     `json:"owner_username"`
-	ServiceIDs      []int      `json:"service_ids"`
+	ID             int        `json:"id"`
+	Username       string     `json:"username"`
+	Key            string     `json:"key"`
+	Enabled        bool       `json:"enabled"`
+	Activated      bool       `json:"activated"`
+	ExpireStrategy string     `json:"expire_strategy"`
+	ExpireDate     *time.Time `json:"expire_date"`
+	UsageDuration  *int64     `json:"usage_duration"`
+	DataLimit      *int64     `json:"data_limit"`
+	ResetStrategy  string     `json:"data_limit_reset_strategy"`
+	UsedTraffic    int64      `json:"used_traffic"`
+	IPLimit        int        `json:"ip_limit"`
+	Note           string     `json:"note"`
+	OnlineAt       *time.Time `json:"online_at"`
+	// A stamp, so a zone-less datetime cannot fail the page decode.
+	CreatedAt       convert.Stamp `json:"created_at"`
+	SubscriptionURL string        `json:"subscription_url"`
+	OwnerUsername   string        `json:"owner_username"`
+	ServiceIDs      []int         `json:"service_ids"`
 }
 
 func (reader) Read(ctx context.Context, opt source.Options) (*bundle.Bundle, error) {
@@ -293,6 +295,7 @@ func userItem(b *bundle.Bundle, u user, names *normalize.Namer, admins map[strin
 	if u.OnlineAt != nil {
 		c.OnlineAt = u.OnlineAt.Unix()
 	}
+	c.CreatedAt = convert.Created(int64(u.CreatedAt))
 	if u.OwnerUsername != "" {
 		c.Group = u.OwnerUsername
 		if id, ok := admins[u.OwnerUsername]; ok {

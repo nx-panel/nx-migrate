@@ -49,6 +49,10 @@ func TestPasarGuardShape(t *testing.T) {
 			"proxy_settings":   map[string]any{"vless": map[string]any{"id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}},
 			"subscription_url": "https://sub.example.com/sub/tok123",
 			"admin":            map[string]any{"id": 2, "username": "seller"},
+			// Zone-less, as Python writes a naive UTC datetime: a time.Time
+			// field refused it and took the whole page down with it.
+			"created_at": "2025-03-04T05:06:07.123456",
+			"online_at":  "2026-01-02T03:04:05",
 		}}})
 	})
 	srv := httptest.NewServer(mux)
@@ -77,14 +81,19 @@ func TestPasarGuardShape(t *testing.T) {
 		t.Fatalf("user not read; items: %v", keys(byID))
 	}
 	var body struct {
-		Expiry int64             `json:"expiry"`
-		SubID  string            `json:"subId"`
-		Config map[string]string `json:"config"`
+		Expiry    int64             `json:"expiry"`
+		SubID     string            `json:"subId"`
+		Config    map[string]string `json:"config"`
+		CreatedAt int64             `json:"createdAt"`
+		OnlineAt  int64             `json:"onlineAt"`
 	}
 	_ = json.Unmarshal(ali.Payload, &body)
 	if body.Expiry != 1798859045 || body.SubID != "tok123" ||
 		body.Config["uuid"] != "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" {
 		t.Errorf("user payload = %s", ali.Payload)
+	}
+	if body.CreatedAt != 1741064767 || body.OnlineAt != 1767323045 {
+		t.Errorf("createdAt/onlineAt = %d/%d, want 1741064767/1767323045", body.CreatedAt, body.OnlineAt)
 	}
 	if ali.IDRef["adminId"] != "admin:seller" || len(ali.IDRefs["templateIds"]) != 1 {
 		t.Errorf("owner/template refs = %v / %v", ali.IDRef, ali.IDRefs)
