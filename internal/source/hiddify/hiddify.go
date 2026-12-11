@@ -37,6 +37,9 @@ func init() {
 type reader struct{}
 
 type hiddifyUser struct {
+	// ID is the panel's row id, which the API lists "for presentation"; it
+	// only orders the accounts here.
+	ID           *int64   `json:"id"`
 	UUID         string   `json:"uuid"`
 	Name         string   `json:"name"`
 	UsageLimitGB *float64 `json:"usage_limit_GB"`
@@ -181,6 +184,9 @@ func userItem(u hiddifyUser, names *normalize.Namer, admins map[string]string) b
 		UUID:          u.UUID,
 		Password:      u.UUID,
 		SingleCounter: true,
+	}
+	if u.ID != nil && *u.ID > 0 {
+		c.SourceSeq = *u.ID
 	}
 	if u.UsageLimitGB != nil {
 		c.Volume = convert.GBToBytes(*u.UsageLimitGB)

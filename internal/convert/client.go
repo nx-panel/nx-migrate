@@ -80,6 +80,9 @@ type Client struct {
 	// the account keeps its age in NX instead of reading as made on the day
 	// of the import. 0 is "the source does not say", and the panel stamps it.
 	CreatedAt int64
+	// SourceSeq is the account's numeric id in the old panel, 0 when it has
+	// none. It sets the order the accounts are created in.
+	SourceSeq int64
 
 	// Contact is the customer's own details on the NX side: telegram_id,
 	// email and phone, plus whatever else a source keeps about a person. Every
@@ -301,6 +304,7 @@ func ClientItem(c Client, namer *normalize.Namer) bundle.Item {
 		Name:       res.Name,
 		SourceName: c.Name,
 		Payload:    raw,
+		SourceSeq:  c.SourceSeq,
 	}
 	if c.Group != "" {
 		it.Group = []string{c.Group}

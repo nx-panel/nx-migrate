@@ -410,17 +410,18 @@ func readClients(b *bundle.Bundle, db *sqlitex.DB, settings map[string]string, i
 	for _, r := range rows {
 		id := r.Str("id")
 		c := convert.Client{
-			SourceID: id,
-			Name:     r.Str("name"),
-			Enable:   r.Bool("enable"),
-			Volume:   r.Int("volume"),
-			Expiry:   r.Int("expiry"),
-			Up:       r.Int("up"),
-			Down:     r.Int("down"),
-			Desc:     r.Str("desc"),
-			Group:    r.Str("group"),
-			Remark:   r.Str("remark"),
-			OnlineAt: r.Int("online_at"),
+			SourceID:  id,
+			SourceSeq: r.Int("id"),
+			Name:      r.Str("name"),
+			Enable:    r.Bool("enable"),
+			Volume:    r.Int("volume"),
+			Expiry:    r.Int("expiry"),
+			Up:        r.Int("up"),
+			Down:      r.Int("down"),
+			Desc:      r.Str("desc"),
+			Group:     r.Str("group"),
+			Remark:    r.Str("remark"),
+			OnlineAt:  r.Int("online_at"),
 			// s-ui stamps created_at itself; Created drops a value that cannot
 			// be a date, which older rows hold.
 			CreatedAt: convert.Created(r.Int("created_at")),

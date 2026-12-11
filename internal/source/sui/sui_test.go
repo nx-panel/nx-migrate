@@ -323,3 +323,17 @@ func TestCreatedAtCarried(t *testing.T) {
 		t.Errorf("client 2 holds created_at=1, which is no date, but the payload carries %v", got)
 	}
 }
+
+// Each account carries its s-ui id, and the accounts are created in that order.
+func TestClientsInSourceIDOrder(t *testing.T) {
+	b := read(t)
+	var got []string
+	for _, it := range b.Items {
+		if it.Kind == bundle.KindClient {
+			got = append(got, it.ID)
+		}
+	}
+	if len(got) != 2 || got[0] != "client:1" || got[1] != "client:2" {
+		t.Errorf("client order = %v, want [client:1 client:2]", got)
+	}
+}

@@ -145,6 +145,11 @@ type Item struct {
 	// DependsOn is every item that must be created first. IDRefs targets are
 	// added to it automatically by Validate.
 	DependsOn []string `json:"dependsOn,omitempty"`
+
+	// SourceSeq is an account's (KindClient) own numeric id in the old panel,
+	// 0 when the panel gives none. The accounts are created in NX in this
+	// order; see clientLess.
+	SourceSeq int64 `json:"sourceSeq,omitempty"`
 }
 
 // AddNote records a conversion note and raises severity to warn if the item was
@@ -255,8 +260,24 @@ func (b *Bundle) Validate() {
 		if Order(a.Kind) != Order(c.Kind) {
 			return Order(a.Kind) < Order(c.Kind)
 		}
+		if a.Kind == KindClient {
+			return clientLess(a, c)
+		}
 		return a.Name < c.Name
 	})
+}
+
+// clientLess puts the accounts in the order of their ids in the old panel, so
+// NX numbers them — and the licence, which counts the first N ids, gives its
+// places — in the same order. An account whose panel gives no id (Marzban's
+// API lists none) keeps the order the reader produced, which is the order the
+// panel's API listed it in; within one bundle that is every account or none,
+// and should a panel give some and not others, those with an id come first.
+func clientLess(a, c Item) bool {
+	if (a.SourceSeq > 0) != (c.SourceSeq > 0) {
+		return a.SourceSeq > 0
+	}
+	return a.SourceSeq < c.SourceSeq
 }
 
 // Counts returns how many items of each kind the bundle holds.

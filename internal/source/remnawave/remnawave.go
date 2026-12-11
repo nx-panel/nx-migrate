@@ -70,6 +70,15 @@ type user struct {
 	} `json:"userTraffic"`
 }
 
+// seq is the numeric id a 3.x panel gives, 0 for a 2.x one (a uuid).
+func (u user) seq() int64 {
+	n, err := u.ID.Int64()
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
 // sourceID is the account's stable id across re-reads: the uuid a 2.x panel
 // gave, else the id a 3.x one does, else the short uuid both have.
 func (u user) sourceID() string {
@@ -161,6 +170,7 @@ func readUsers(ctx context.Context, c *httpx.Client, b *bundle.Bundle) error {
 func userItem(u user, names *normalize.Namer) bundle.Item {
 	c := convert.Client{
 		SourceID:      u.sourceID(),
+		SourceSeq:     u.seq(),
 		Name:          u.Username,
 		Desc:          strings.TrimSpace(u.Description),
 		Enable:        !strings.EqualFold(u.Status, "DISABLED"),

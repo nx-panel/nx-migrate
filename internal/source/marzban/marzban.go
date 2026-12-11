@@ -447,6 +447,9 @@ func readAdmins(ctx context.Context, c *httpx.Client, b *bundle.Bundle) map[stri
 }
 
 type marzbanUser struct {
+	// ID is PasarGuard's; Marzban's API gives none, and 0 leaves its
+	// accounts in the order the API listed them.
+	ID          int64                     `json:"id"`
 	Username    string                    `json:"username"`
 	Status      string                    `json:"status"`
 	UsedTraffic int64                     `json:"used_traffic"`
@@ -651,6 +654,7 @@ func (m membership) of(u marzbanUser, groups map[int64]pgGroup, pasarguard bool)
 func userItem(b *bundle.Bundle, u marzbanUser, names *normalize.Namer, admins map[string]string, templates []string, reach access, allIn, allEp []string) bundle.Item {
 	c := convert.Client{
 		SourceID:      u.Username,
+		SourceSeq:     u.ID,
 		Name:          u.Username,
 		Desc:          u.Note,
 		SingleCounter: true,

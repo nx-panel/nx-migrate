@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -356,5 +357,54 @@ func TestCreatedAtIsTheEarliestAppearance(t *testing.T) {
 	}
 	if got, ok := payload(t, find(t, b, "client:reza kh"))["createdAt"]; ok {
 		t.Errorf("reza has no created_at in the source, but the payload carries %v", got)
+	}
+}
+
+func clientOrder(b *bundle.Bundle) []string {
+	var got []string
+	for _, it := range b.Items {
+		if it.Kind == bundle.KindClient {
+			got = append(got, it.ID)
+		}
+	}
+	return got
+}
+
+// Accounts are created in the panel's own order: the counters row's id, which
+// is written when the client is added — not by name, which would put ghost
+// before reza.
+func TestClientsInCountersRowOrder(t *testing.T) {
+	got := clientOrder(read(t))
+	want := []string{"client:ali", "client:reza kh", "client:ghost"}
+	if !slices.Equal(got, want) {
+		t.Errorf("client order = %v, want %v", got, want)
+	}
+}
+
+// 3x-ui 3.x keeps its clients in a table of their own, and that table's id is
+// the account's id in the panel; it wins over the counters row.
+func TestClientsInClientsTableOrder(t *testing.T) {
+	path := fixture(t)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE clients (id INTEGER PRIMARY KEY, email TEXT)`,
+		`INSERT INTO clients (id, email) VALUES (1, 'ghost'), (2, 'reza kh'), (3, 'ali')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	b, err := source.Read(context.Background(), "3x-ui", source.Options{Channel: source.ChannelFile, Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := clientOrder(b)
+	want := []string{"client:ghost", "client:reza kh", "client:ali"}
+	if !slices.Equal(got, want) {
+		t.Errorf("client order = %v, want %v", got, want)
 	}
 }

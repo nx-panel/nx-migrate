@@ -435,6 +435,22 @@ func Clients(b *bundle.Bundle, db *sqlitex.DB, settings map[string]string, accou
 		accounts.Ensure(email)
 	}
 
+	// The account's id in the panel, which orders the accounts in NX. 3x-ui 3.x
+	// keeps its clients in a table of their own; before that, and on the x-ui
+	// line, a client's counters row is written when the client is added, so
+	// its id is the panel's own order of creation.
+	seq := map[string]int64{}
+	for email, r := range traffic {
+		seq[email] = r.Int("id")
+	}
+	if db.HasTable("clients") {
+		if rows, err := db.Select("clients", []string{"id", "email"}, "id"); err == nil {
+			for _, r := range rows {
+				seq[r.Str("email")] = r.Int("id")
+			}
+		}
+	}
+
 	names := normalize.NewNamer()
 	subBase := SubscriptionBase(settings, p)
 	// The inbounds that carry anybody are what an account is measured
@@ -470,6 +486,7 @@ func Clients(b *bundle.Bundle, db *sqlitex.DB, settings map[string]string, accou
 			Down:      t.Int("down"),
 			OnlineAt:  convert.MillisToUnix(t.Int("last_online")),
 			CreatedAt: a.CreatedAt,
+			SourceSeq: seq[a.Email],
 		}
 		if a.Enable != nil {
 			c.Enable = *a.Enable

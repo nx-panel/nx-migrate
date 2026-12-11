@@ -258,6 +258,7 @@ func unquote(raw json.RawMessage) []byte {
 func userItem(b *bundle.Bundle, u user, names *normalize.Namer, admins map[string]string, creds convert.LinkCredentials) (bundle.Item, bool) {
 	c := convert.Client{
 		SourceID:      fmt.Sprint(u.ID),
+		SourceSeq:     int64(u.ID),
 		Name:          u.Username,
 		Enable:        u.Enabled,
 		Desc:          u.Note,
