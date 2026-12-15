@@ -52,23 +52,30 @@ func (reader) Read(ctx context.Context, opt source.Options) (*bundle.Bundle, err
 	// every credential in it. It goes as soon as it has been read.
 	defer src.Remove()
 
-	db, err := sqlitex.Open(src.Path)
+	db, err := sqlitex.Open(ctx, src.Path)
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
+	return fromDB(ctx, db, src.Origin, src.Note)
+}
 
-	b := &bundle.Bundle{Source: bundle.SourceInfo{Panel: panel.Name, Origin: src.Origin}}
-	if src.Note != "" {
-		b.Note("%s", src.Note)
+// fromDB reads the bundle out of the opened database. A read cancelled on
+// the way is an error, never a bundle: the queries it stopped read as empty
+// tables, and what is left would pass for the whole panel.
+func fromDB(ctx context.Context, db *sqlitex.DB, origin, note string) (*bundle.Bundle, error) {
+	b := &bundle.Bundle{Source: bundle.SourceInfo{Panel: panel.Name, Origin: origin}}
+	if note != "" {
+		b.Note("%s", note)
 	}
 	settings := xraysql.Settings(db)
 	b.Source.Version = settings["version"]
 
 	// Both panels call their file x-ui.db, so an operator who picked the wrong
 	// one gets a plausible-looking half-import. 3x-ui's own tables are the tell.
-	if db.HasTable("client_ips") || db.HasTable("inbound_client_ips") {
-		if !db.HasTable("outbounds") && !db.HasTable("routing_rules") {
+	has := func(table string) bool { ok, _ := db.HasTable(table); return ok } // a cancel is caught below
+	if has("client_ips") || has("inbound_client_ips") {
+		if !has("outbounds") && !has("routing_rules") {
 			b.Note("this database has neither an outbounds nor a routing_rules table. That is normal for the original x-ui, but it is also what 3x-ui looks like — if this is a 3x-ui install, go back and pick 3x-ui, or its routing and egress will not come across.")
 		}
 	}
@@ -84,6 +91,9 @@ func (reader) Read(ctx context.Context, opt source.Options) (*bundle.Bundle, err
 	xraysql.Clients(b, db, settings, accounts, template, panel)
 	xraysql.SubLinks(b, settings, panel)
 
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("reading the database stopped: %w", err)
+	}
 	return b, nil
 }
 
@@ -133,7 +143,7 @@ func readConfiguration(b *bundle.Bundle, db *sqlitex.DB, settings map[string]str
 // forks added, and falls back to the Xray template for an install predating it.
 func readOutbounds(b *bundle.Bundle, db *sqlitex.DB, tags *normalize.Namer, rc convert.RouteContext, tpl convert.Obj) []string {
 	var out []string
-	if db.HasTable("outbounds") {
+	if ok, err := db.HasTable("outbounds"); err == nil && ok {
 		rows, err := db.Select("outbounds", []string{
 			"id", "tag", "protocol", "settings", "stream_settings",
 			"send_through", "mux", "sort",
@@ -219,7 +229,7 @@ func scriptedRouting(tpl convert.Obj) (convert.Obj, []string) {
 // table — one rule per row, as raw JSON, in the operator's own order — or out
 // of the template for an install without that table.
 func readRoutingRules(b *bundle.Bundle, db *sqlitex.DB, tpl convert.Obj) convert.Obj {
-	if !db.HasTable("routing_rules") {
+	if ok, err := db.HasTable("routing_rules"); err != nil || !ok {
 		return objOf(tpl, "routing")
 	}
 	rows, err := db.Select("routing_rules", []string{"id", "tag", "sort", "raw_json"}, "sort")

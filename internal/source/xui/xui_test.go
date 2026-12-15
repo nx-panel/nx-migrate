@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/nx-panel/nx-migrate/internal/bundle"
 	"github.com/nx-panel/nx-migrate/internal/source"
+	"github.com/nx-panel/nx-migrate/internal/sqlitex"
 
 	_ "modernc.org/sqlite"
 )
@@ -406,5 +408,47 @@ func TestClientsInClientsTableOrder(t *testing.T) {
 	want := []string{"client:ghost", "client:reza kh", "client:ali"}
 	if !slices.Equal(got, want) {
 		t.Errorf("client order = %v, want %v", got, want)
+	}
+}
+
+// A clients table this reader cannot read is said in the report, not passed
+// over: the accounts then keep the order of their counters rows.
+func TestClientsTableUnreadableIsReported(t *testing.T) {
+	path := fixture(t)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE clients (name TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	b, err := source.Read(context.Background(), "3x-ui", source.Options{Channel: source.ChannelFile, Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(b.Notes, func(n string) bool { return strings.Contains(n, "clients table could not be read") }) {
+		t.Errorf("no note about the unreadable clients table: %v", b.Notes)
+	}
+	got := clientOrder(b)
+	want := []string{"client:ali", "client:reza kh", "client:ghost"}
+	if !slices.Equal(got, want) {
+		t.Errorf("client order = %v, want %v", got, want)
+	}
+}
+
+// A read cancelled once the file is open is an error, never a bundle: the
+// queries it stopped would read as empty tables and the rest pass for the
+// whole panel.
+func TestACancelledReadIsAnError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	db, err := sqlitex.Open(ctx, fixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cancel()
+	if b, err := fromDB(ctx, db, "test", ""); b != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled read gave %v, %v; want context.Canceled and no bundle", b, err)
 	}
 }

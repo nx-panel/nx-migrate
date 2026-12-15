@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nx-panel/nx-migrate/internal/bundle"
 	"github.com/nx-panel/nx-migrate/internal/source"
+	"github.com/nx-panel/nx-migrate/internal/sqlitex"
 
 	_ "modernc.org/sqlite"
 )
@@ -308,5 +310,21 @@ func TestLuaRoutingScriptReplacesTheRules(t *testing.T) {
 	notes := strings.Join(it.Notes, " ")
 	if !strings.Contains(notes, "Lua script /etc/x-ui/route.lua") || !strings.Contains(notes, "Lua script dns.lua") {
 		t.Errorf("notes = %v", it.Notes)
+	}
+}
+
+// A read cancelled once the file is open is an error, never a bundle: the
+// queries it stopped would read as empty tables and the rest pass for the
+// whole panel.
+func TestACancelledReadIsAnError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	db, err := sqlitex.Open(ctx, fixture(t, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cancel()
+	if b, err := fromDB(ctx, db, "test", ""); b != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled read gave %v, %v; want context.Canceled and no bundle", b, err)
 	}
 }

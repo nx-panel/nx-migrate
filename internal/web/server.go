@@ -362,6 +362,11 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	b, err := source.Read(ctx, req.Source, req.Options)
+	if err == nil && ctx.Err() != nil {
+		// A read cancelled or out of time is never kept as the bundle, even
+		// from a reader that did not notice: what it holds is not the panel.
+		err = fmt.Errorf("the read stopped before it finished: %w", ctx.Err())
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return

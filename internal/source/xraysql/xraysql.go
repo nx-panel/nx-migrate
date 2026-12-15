@@ -443,11 +443,13 @@ func Clients(b *bundle.Bundle, db *sqlitex.DB, settings map[string]string, accou
 	for email, r := range traffic {
 		seq[email] = r.Int("id")
 	}
-	if db.HasTable("clients") {
-		if rows, err := db.Select("clients", []string{"id", "email"}, "id"); err == nil {
-			for _, r := range rows {
-				seq[r.Str("email")] = r.Int("id")
-			}
+	if ok, err := db.HasTable("clients"); err == nil && ok {
+		rows, err := db.Select("clients", []string{"id", "email"}, "id")
+		if err != nil {
+			b.Note("the clients table could not be read (%v); the accounts are created in the order of their traffic rows, which may not be the old panel's", err)
+		}
+		for _, r := range rows {
+			seq[r.Str("email")] = r.Int("id")
 		}
 	}
 

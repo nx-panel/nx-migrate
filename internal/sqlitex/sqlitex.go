@@ -26,12 +26,16 @@ import (
 // DB is a read-only handle on a source panel's database.
 type DB struct {
 	sql *sql.DB
+	// ctx is the read this handle was opened for: a handle lives for one
+	// reader's Read, and cancelling that read stops its queries.
+	ctx context.Context
 	// cols caches PRAGMA table_info per table.
 	cols map[string]map[string]bool
 }
 
 // Open opens path read-only. It never creates a file and never writes one.
-func Open(path string) (*DB, error) {
+// Every query on the handle runs under ctx and stops when it is cancelled.
+func Open(ctx context.Context, path string) (*DB, error) {
 	if path == "" {
 		return nil, fmt.Errorf("no database file given")
 	}
@@ -49,34 +53,41 @@ func Open(path string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := db.PingContext(context.Background()); err != nil {
+	if err := db.PingContext(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("%s is not a readable SQLite database: %w", path, err)
 	}
-	return &DB{sql: db, cols: map[string]map[string]bool{}}, nil
+	return &DB{sql: db, ctx: ctx, cols: map[string]map[string]bool{}}, nil
 }
 
 // Close releases the handle.
 func (d *DB) Close() error { return d.sql.Close() }
 
-// HasTable reports whether a table exists.
-func (d *DB) HasTable(name string) bool {
+// HasTable reports whether a table exists. Its error is the read's own
+// context error, when the read was cancelled: a cancelled read must not look
+// like a table the file lacks. Any other failure reads as no table.
+func (d *DB) HasTable(name string) (bool, error) {
 	var n int
-	err := d.sql.QueryRowContext(context.Background(),
+	err := d.sql.QueryRowContext(d.ctx,
 		`SELECT count(*) FROM sqlite_master WHERE type IN ('table','view') AND name = ?`, name).Scan(&n)
-	return err == nil && n > 0
+	if cerr := d.ctx.Err(); cerr != nil {
+		return false, cerr
+	}
+	return err == nil && n > 0, nil
 }
 
 // Columns returns the column set of a table, cached. A read that fails is
 // not cached, so the next call asks again instead of keeping a short set.
-func (d *DB) Columns(table string) map[string]bool {
+// Its error is the read's own context error, as HasTable's is; any other
+// failure reads as the columns it got.
+func (d *DB) Columns(table string) (map[string]bool, error) {
 	if c, ok := d.cols[table]; ok {
-		return c
+		return c, nil
 	}
 	out := map[string]bool{}
-	rows, err := d.sql.QueryContext(context.Background(), `SELECT name FROM pragma_table_info(?)`, table)
+	rows, err := d.sql.QueryContext(d.ctx, `SELECT name FROM pragma_table_info(?)`, table)
 	if err != nil {
-		return out
+		return out, d.ctx.Err()
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -85,11 +96,11 @@ func (d *DB) Columns(table string) map[string]bool {
 			out[name] = true
 		}
 	}
-	if rows.Err() != nil {
-		return out
+	if rows.Err() != nil || d.ctx.Err() != nil {
+		return out, d.ctx.Err()
 	}
 	d.cols[table] = out
-	return out
+	return out, nil
 }
 
 // Row is one result row with every value as an any, keyed by column name.
@@ -100,10 +111,17 @@ type Row map[string]any
 // are simply absent from the returned rows, which is what lets one reader serve
 // several upstream versions.
 func (d *DB) Select(table string, want []string, orderBy string) ([]Row, error) {
-	if !d.HasTable(table) {
+	ok, err := d.HasTable(table)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
 		return nil, fmt.Errorf("this database has no %q table — it does not look like the panel you picked", table)
 	}
-	have := d.Columns(table)
+	have, err := d.Columns(table)
+	if err != nil {
+		return nil, err
+	}
 	var cols []string
 	for _, c := range want {
 		if have[c] {
@@ -122,7 +140,7 @@ func (d *DB) Select(table string, want []string, orderBy string) ([]Row, error) 
 
 // Query runs an arbitrary read and returns generic rows.
 func (d *DB) Query(q string, args ...any) ([]Row, error) {
-	rows, err := d.sql.QueryContext(context.Background(), q, args...)
+	rows, err := d.sql.QueryContext(d.ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -51,15 +51,21 @@ func (reader) Read(ctx context.Context, opt source.Options) (*bundle.Bundle, err
 	// every credential in it. It goes as soon as it has been read.
 	defer src.Remove()
 
-	db, err := sqlitex.Open(src.Path)
+	db, err := sqlitex.Open(ctx, src.Path)
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
+	return fromDB(ctx, db, src.Origin, src.Note)
+}
 
-	b := &bundle.Bundle{Source: bundle.SourceInfo{Panel: panel.Name, Origin: src.Origin}}
-	if src.Note != "" {
-		b.Note("%s", src.Note)
+// fromDB reads the bundle out of the opened database. A read cancelled on
+// the way is an error, never a bundle: the queries it stopped read as empty
+// tables, and what is left would pass for the whole panel.
+func fromDB(ctx context.Context, db *sqlitex.DB, origin, note string) (*bundle.Bundle, error) {
+	b := &bundle.Bundle{Source: bundle.SourceInfo{Panel: panel.Name, Origin: origin}}
+	if note != "" {
+		b.Note("%s", note)
 	}
 	settings := xraysql.Settings(db)
 	b.Source.Version = settings["version"]
@@ -75,6 +81,9 @@ func (reader) Read(ctx context.Context, opt source.Options) (*bundle.Bundle, err
 	xraysql.Clients(b, db, settings, accounts, template, panel)
 	xraysql.SubLinks(b, settings, panel)
 
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("reading the database stopped: %w", err)
+	}
 	return b, nil
 }
 
