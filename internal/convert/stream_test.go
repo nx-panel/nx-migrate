@@ -1,6 +1,9 @@
 package convert
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Xray takes the transport's name from `method` too and, when it is there,
 // ignores `network` (checked on v26.9.30 and v26.12.22). With `network` read
@@ -45,5 +48,25 @@ func TestOutboundTransportNamedByMethod(t *testing.T) {
 	transport, _ := cfg["transport"].(Obj)
 	if !ok || str(transport["type"]) != "grpc" || str(transport["service_name"]) != "s" {
 		t.Errorf("ok = %v, transport = %v, notes = %v", ok, transport, notes)
+	}
+}
+
+// rawSettings is Xray's other name for tcpSettings and wins over it. The
+// header NX cannot carry has to be reported under either name.
+func TestDroppedTCPHeaderIsReported(t *testing.T) {
+	header := func(typ string) Obj { return Obj{"header": Obj{"type": typ}} }
+	for name, tc := range map[string]struct {
+		stream Obj
+		want   bool
+	}{
+		"tcpSettings":                    {Obj{"network": "tcp", "tcpSettings": header("http")}, true},
+		"rawSettings":                    {Obj{"network": "raw", "rawSettings": header("http")}, true},
+		"rawSettings over tcpSettings":   {Obj{"method": "raw", "rawSettings": header("none"), "tcpSettings": header("http")}, false},
+		"rawSettings without any header": {Obj{"method": "raw", "rawSettings": Obj{}}, false},
+	} {
+		in := Inbound("vless", "", 443, nil, tc.stream)
+		if got := strings.Contains(strings.Join(in.Notes, " "), `"http" header obfuscation`); got != tc.want {
+			t.Errorf("%s: reported = %v, want %v; notes = %v", name, got, tc.want, in.Notes)
+		}
 	}
 }

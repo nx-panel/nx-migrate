@@ -265,7 +265,12 @@ func applyStream(out *XrayInbound, stream Obj) {
 
 	switch network {
 	case "", "tcp", "raw":
-		if hdr := objOf(objOf(stream, "tcpSettings"), "header"); hdr != nil {
+		// Two names for one object; Xray takes rawSettings when both are there.
+		tcp := objOf(stream, "rawSettings")
+		if tcp == nil {
+			tcp = objOf(stream, "tcpSettings")
+		}
+		if hdr := objOf(tcp, "header"); hdr != nil {
 			if t := strings.ToLower(str(hdr["type"])); t != "" && t != "none" {
 				out.Notes = append(out.Notes,
 					fmt.Sprintf("the %q header obfuscation on the TCP transport was dropped — sing-box has no equivalent", t))
