@@ -260,10 +260,8 @@ func applyStream(out *XrayInbound, stream Obj) {
 	if stream == nil {
 		return
 	}
-	network := strings.ToLower(str(stream["network"]))
-	if network == "" {
-		network = strings.ToLower(str(stream["transport"]))
-	}
+	// Xray also takes the name from `method`, and then ignores `network`.
+	network := strings.ToLower(firstNonEmpty(str(stream["method"]), str(stream["network"]), str(stream["transport"])))
 
 	switch network {
 	case "", "tcp", "raw":
