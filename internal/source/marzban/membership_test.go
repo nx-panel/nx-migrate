@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/nx-panel/nx-migrate/internal/bundle"
+	"github.com/nx-panel/nx-migrate/internal/convert"
+	"github.com/nx-panel/nx-migrate/internal/normalize"
 	"github.com/nx-panel/nx-migrate/internal/source"
 )
 
@@ -21,6 +23,46 @@ const pgCore = `{"inbounds":[
 	{"tag":"B","protocol":"vless","port":8443,"settings":{"clients":[],"decryption":"none"},"streamSettings":{"network":"tcp"}},
 	{"tag":"WG","protocol":"wireguard","port":51820,"settings":{"secretKey":"` + wgHex + `","address":["10.8.0.1/24"],"mtu":1420,"peers":[]}}],
 	"outbounds":[{"protocol":"freedom","tag":"DIRECT"}]}`
+
+// PasarGuard keeps no accounts in the core: a MASQUE inbound is its server
+// settings alone, and each account's password is in its proxy_settings.
+func TestPasarGuardMasqueBecomesAnEndpoint(t *testing.T) {
+	b := &bundle.Bundle{Source: bundle.SourceInfo{Panel: "PasarGuard"}}
+	var cfg convert.Obj
+	if err := json.Unmarshal([]byte(`{"inbounds":[
+		{"tag":"A","protocol":"vless","port":443,"settings":{"clients":[],"decryption":"none"},"streamSettings":{"network":"tcp"}},
+		{"tag":"MQ","protocol":"masque","port":8443,"settings":{"users":[],"address":["10.14.0.1/24","fd14::1/64"]},
+		 "streamSettings":{"network":"masque","security":"tls","masqueSettings":{"path":"/m/{target}/{ipproto}/"},
+		  "tlsSettings":{"alpn":["h3","h2"],"certificates":[{"certificateFile":"/c.crt","keyFile":"/c.key"}]}}},
+		{"tag":"bare","protocol":"masque","port":8444,"settings":{}}]}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	convertCore(b, normalize.NewNamer(), cfg, "main", "template:core-1")
+
+	it, p := get(t, b, "endpoint:MQ")
+	c := p["config"].(map[string]any)
+	if it.Severity == bundle.SevBlocked || p["type"] != "masque-server" || c["version"] != nil || c["path"] != "/m/{target}/{ipproto}/" ||
+		len(c["address"].([]any)) != 2 || c["tls"].(map[string]any)["certificate_path"] != "/c.crt" || c["tls"].(map[string]any)["alpn"] != nil {
+		t.Errorf("severity %s, payload %v", it.Severity, p)
+	}
+	notes := strings.Join(it.Notes, " ")
+	for _, want := range []string{"PasarGuard signed each account in here with its number", "HTTP/2", "assign a panel certificate"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("no note says %q: %v", want, it.Notes)
+		}
+	}
+	if bare, _ := get(t, b, "endpoint:bare"); bare.Severity != bundle.SevBlocked {
+		t.Error("a MASQUE inbound with no address must be blocked")
+	}
+	if tpl, _ := get(t, b, "template:core-1"); len(tpl.IDRefs["endpointIds"]) != 1 || len(tpl.IDRefs["inboundIds"]) != 1 {
+		t.Errorf("the template's items = %v", tpl.IDRefs)
+	}
+	m := newMembership(b)
+	a := m.of(marzbanUser{GroupIDs: []int64{1}}, map[int64]pgGroup{1: {Tags: []string{"MQ"}}}, true)
+	if len(a.inbounds) != 0 || len(a.endpoints) != 1 || a.endpoints[0] != "MQ" {
+		t.Errorf("a MASQUE group reaches %+v", a)
+	}
+}
 
 func readPG(t *testing.T) *bundle.Bundle {
 	t.Helper()

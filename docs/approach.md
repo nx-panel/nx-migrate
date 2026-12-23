@@ -763,8 +763,8 @@ What changed, so it is not re-derived:
   `seed` / `header_type` (`wechat` → `wechat-video`); the `dns` header has no
   node equivalent and is said.
 - **An unknown transport blocks the inbound** instead of arriving as plain TCP
-  nobody could reach: XDRIVE and MASQUE (3x-ui v3.10, x-ui v1.13, PasarGuard
-  v5.5) are the ones that exist. QUIC (removed from Xray in v24.9) blocks the
+  nobody could reach: XDRIVE (3x-ui v3.10, x-ui v1.13, PasarGuard v5.5) is the
+  one that exists. QUIC (removed from Xray in v24.9) blocks the
   same way now, and a chained outbound in either is refused rather than
   created bare.
 - **s-ui's per-inbound switch** (`inbounds.enable`, after v1.6.7) and the Xray
@@ -797,7 +797,7 @@ The rest of the list, done the same day (owner: "do the rest"):
   only WireGuard is off every inbound; one that never reached WireGuard is off
   every endpoint).
 - **Blocked inbounds keep their customers.** A client on an inbound that
-  cannot come across (MASQUE, an unknown transport) is still an account; the
+  cannot come across (XDRIVE, an unknown transport) is still an account; the
   inbound is left out of its filter (`convert.CarriedNames`), and one that was
   *only* on such inbounds gets no filter and a note rather than reaching
   nothing. A MASQUE client's secret (`pass` on the x-ui line, `password` on
@@ -836,6 +836,38 @@ Hiddify API: 7 of 7 and 1 of 1 created; the endpoint (no peers, base64 key, on
 the template), the `in` / `notIn` filters with an `endpoints` section, the
 account's `wgPrivateKey`, the hysteria auth as the password, the rolling
 30-day cycle with its `nextReset` and the contact card were stored as sent.
+
+### MASQUE servers (after v0.1.5)
+
+Xray has a MASQUE inbound since v26.9.30, and 3x-ui v3.10, x-ui v1.13 and
+PasarGuard v5.5 offer it. NX 0.4.0 has the same server as a `masque-server`
+endpoint, so the inbound becomes one (`convert.MasqueServer`) instead of
+staying behind: listen address and port, address prefixes, MTU, path and
+certificate move as they are, it goes on the template (`endpointIds`), and its
+accounts are limited to it the way they are to inbounds.
+
+- **HTTP versions.** Xray picks them from the TLS ALPN: h3 unless it names h2
+  alone. NX's node carries no MASQUE tunnel over HTTP/2, so h2 beside h3 is
+  said and h2 alone moves to HTTP/3 with "open the port for UDP". The ALPN
+  itself is dropped; the endpoint's `version` says it.
+- **The path.** Xray's default `/.well-known/masque/ip/*/*/` and NX's
+  `/.well-known/masque/ip/{target}/{ipproto}/` are one path, so either is left
+  to the default; any other is kept as written.
+- **The login.** 3x-ui and x-ui sign an account in with its email, which is its
+  name in NX, so a profile a customer already has keeps working over HTTP/3.
+  PasarGuard signs in with the account's number, so its customers need the new
+  link, and the row says so.
+- **A certificate that is a path on the old server** needs a panel certificate
+  assigned: NX puts the endpoint in subscriptions only once it knows it.
+- A MASQUE or WARP *outbound* is not carried. It is an endpoint in NX, and the
+  row says to add it there.
+
+Walked on a panel and a node built from source: an Xray 26.12.22 server with
+the settings a 3x-ui database holds, that database read and applied through the
+wizard, and Xray 26.9.30 and 26.12.22 clients. The profile made for the old
+server connected to the NX node unchanged, the link and the Xray subscription
+NX hands out connected, an h2-only profile and an account that was never on the
+server were refused.
 
 Still open: the Xray panels' static-peer WireGuard endpoints are created but
 not put on the template (and a wireguard endpoint with a listen port makes

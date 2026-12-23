@@ -82,7 +82,7 @@ kết, `-version` hiển thị phiên bản.
 | Bảng | Đọc từ | Những gì được chuyển |
 | --- | --- | --- |
 | **s-ui** | `s-ui.db` hoặc bảng đang chạy | client, inbound, outbound, endpoint, định tuyến, DNS, quản trị viên |
-| **3x-ui** | `x-ui.db` hoặc bảng đang chạy | client, inbound (Xray chuyển sang sing-box), WireGuard dưới dạng endpoint, outbound, định tuyến, DNS, quản trị viên |
+| **3x-ui** | `x-ui.db` hoặc bảng đang chạy | client, inbound (Xray chuyển sang sing-box), WireGuard và MASQUE dưới dạng endpoint, outbound, định tuyến, DNS, quản trị viên |
 | **x-ui** (bản gốc của vaxilu và các fork, gồm cả alireza0) | `x-ui.db` hoặc bảng đang chạy | giống 3x-ui |
 | **Marzban** | bảng đang chạy | người dùng, quản trị viên và cấu hình Xray: inbound, outbound, định tuyến, DNS |
 | **PasarGuard** | bảng đang chạy | giống Marzban; mỗi lõi Xray trở thành một mẫu riêng |
@@ -162,6 +162,13 @@ tới nó sẽ dùng outbound của NX.
 
 **WireGuard.** Các peer WireGuard được chuyển nguyên trạng lên endpoint của chúng và
 không trở thành người dùng NX.
+
+**MASQUE.** Inbound MASQUE của 3x-ui, x-ui và PasarGuard trở thành endpoint
+`masque-server` trong mẫu, và người dùng của nó vẫn là người dùng NX. Cần NX
+0.4.0 trở lên trên bảng và trên node. Cấu hình cũ của khách hàng 3x-ui và x-ui vẫn
+dùng được qua HTTP/3 nếu địa chỉ, cổng, chứng chỉ, tên và mật khẩu không đổi; NX
+không phục vụ MASQUE qua HTTP/2. PasarGuard đăng nhập bằng số của tài khoản còn NX
+dùng tên, nên khách hàng của nó cần liên kết mới.
 
 **Mật khẩu quản trị viên không thể chuyển.** Quản trị viên được nhập sẽ nhận một mật
 khẩu được tạo, chỉ hiển thị một lần ở trang cuối và không được lưu ở đâu cả, vì vậy

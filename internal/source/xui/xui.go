@@ -75,8 +75,8 @@ func fromDB(ctx context.Context, db *sqlitex.DB, origin, note string) (*bundle.B
 	tags.Reserve(convert.BuiltinDirect)
 	renamed := map[string]string{}
 
-	inbounds := xraysql.Inbounds(b, db, panel, tags, accounts, renamed)
-	template := readXrayTemplate(b, settings, tags, inbounds, renamed)
+	inbounds, endpoints := xraysql.Inbounds(b, db, panel, tags, accounts, renamed)
+	template := readXrayTemplate(b, settings, tags, inbounds, endpoints, renamed)
 	xraysql.Admins(b, db, panel)
 	xraysql.Clients(b, db, settings, accounts, template, panel)
 	xraysql.SubLinks(b, settings, panel)
@@ -90,7 +90,7 @@ func fromDB(ctx context.Context, db *sqlitex.DB, origin, note string) (*bundle.B
 // readXrayTemplate turns the `xrayTemplateConfig` setting into the outbounds,
 // the rule sets and the routing/DNS template. This is the only place 3x-ui
 // keeps any of them.
-func readXrayTemplate(b *bundle.Bundle, settings map[string]string, tags *normalize.Namer, inbounds []string, renamed map[string]string) string {
+func readXrayTemplate(b *bundle.Bundle, settings map[string]string, tags *normalize.Namer, inbounds, endpoints []string, renamed map[string]string) string {
 	raw := settings["xrayTemplateConfig"]
 	if strings.TrimSpace(raw) == "" {
 		return ""
@@ -129,7 +129,7 @@ func readXrayTemplate(b *bundle.Bundle, settings map[string]string, tags *normal
 		}
 	}
 
-	id := xraysql.Template(b, panel, "template:3x-ui", route, core, inbounds, outbounds, ruleSets)
+	id := xraysql.Template(b, panel, "template:3x-ui", route, core, inbounds, endpoints, outbounds, ruleSets)
 	xraysql.NoteOn(b, id, append(routeNotes, dnsNotes...))
 	return id
 }

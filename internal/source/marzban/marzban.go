@@ -188,6 +188,10 @@ func convertCore(b *bundle.Bundle, tags *normalize.Namer, cfg convert.Obj, name,
 				endpoints = appendIf(endpoints, convertWireGuard(b, tags, i, o, rc))
 				continue
 			}
+			if p, _ := o["protocol"].(string); convert.IsMasque(p) {
+				endpoints = appendIf(endpoints, convertMasque(b, tags, i, o, rc))
+				continue
+			}
 			inbounds = appendIf(inbounds, convertInbound(b, tags, i, o, rc))
 		}
 	}
@@ -331,6 +335,48 @@ func convertWireGuard(b *bundle.Bundle, tags *normalize.Namer, i int, o convert.
 		it.AddNote("the finalmask layer on this inbound was dropped — a sing-box WireGuard endpoint has no equivalent")
 	}
 	it.AddNote("every account keeps its WireGuard key, but NX derives each account's tunnel address from its id inside the same prefix, so customers need their new WireGuard config")
+	b.Add(it)
+	return it.ID
+}
+
+// convertMasque carries an Xray MASQUE inbound (PasarGuard v5.5) as NX's
+// masque-server endpoint, on the core's template like the managed WireGuard.
+// PasarGuard signs each account in with its number there and NX with its name,
+// so the profiles customers hold stop working and the row says so.
+func convertMasque(b *bundle.Bundle, tags *normalize.Namer, i int, o convert.Obj, rc convert.RouteContext) string {
+	tag, _ := o["tag"].(string)
+	if tag == "" {
+		tag = fmt.Sprintf("inbound-%d", i+1)
+	}
+	res := tags.Tag(tag, fmt.Sprintf("inbound-%d", i+1))
+	rc.Renamed[tag] = res.Name
+	listen, _ := o["listen"].(string)
+	port := 0
+	if p, ok := o["port"].(float64); ok {
+		port = int(p)
+	}
+	it := bundle.Item{
+		ID: "endpoint:" + res.Name, Kind: bundle.KindEndpoint,
+		Name: res.Name, SourceName: tag, Group: []string{"masque"},
+	}
+	it.Set("protocol", "masque")
+	it.Set("port", strconv.Itoa(port))
+	conv := convert.MasqueServer(listen, port, objOf(o, "settings"), objOf(o, "streamSettings"))
+	if conv.Blocked != "" {
+		it.Block("%s", conv.Blocked)
+		b.Add(it)
+		return ""
+	}
+	conv.Config["tag"] = res.Name
+	it.Payload, _ = json.Marshal(map[string]any{"tag": res.Name, "type": conv.Type, "config": conv.Config})
+	it.Set("type", conv.Type)
+	for _, n := range conv.Notes {
+		it.AddNote("%s", n)
+	}
+	if res.Changed {
+		it.AddNote("%s", res.Note)
+	}
+	it.AddNote("%s signed each account in here with its number in the panel; NX uses its name, so every customer of this server needs the new link or subscription", b.Source.Panel)
 	b.Add(it)
 	return it.ID
 }

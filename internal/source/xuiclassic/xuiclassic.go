@@ -85,8 +85,8 @@ func fromDB(ctx context.Context, db *sqlitex.DB, origin, note string) (*bundle.B
 	tags.Reserve(convert.BuiltinDirect)
 	renamed := map[string]string{}
 
-	inbounds := xraysql.Inbounds(b, db, panel, tags, accounts, renamed)
-	template := readConfiguration(b, db, settings, tags, inbounds, renamed)
+	inbounds, endpoints := xraysql.Inbounds(b, db, panel, tags, accounts, renamed)
+	template := readConfiguration(b, db, settings, tags, inbounds, endpoints, renamed)
 	xraysql.Admins(b, db, panel)
 	xraysql.Clients(b, db, settings, accounts, template, panel)
 	xraysql.SubLinks(b, settings, panel)
@@ -100,7 +100,7 @@ func fromDB(ctx context.Context, db *sqlitex.DB, origin, note string) (*bundle.B
 // readConfiguration assembles the one template this panel reduces to. The
 // egress list and the routing rules come from their own tables where the
 // install has them, and from the Xray template setting where it does not.
-func readConfiguration(b *bundle.Bundle, db *sqlitex.DB, settings map[string]string, tags *normalize.Namer, inbounds []string, renamed map[string]string) string {
+func readConfiguration(b *bundle.Bundle, db *sqlitex.DB, settings map[string]string, tags *normalize.Namer, inbounds, endpoints []string, renamed map[string]string) string {
 	tpl := convert.DecodeObjString(settings["xrayTemplateConfig"])
 	rc := convert.RouteContext{Blocked: map[string]bool{}, Renamed: renamed}
 
@@ -115,7 +115,7 @@ func readConfiguration(b *bundle.Bundle, db *sqlitex.DB, settings map[string]str
 	routeNotes = append(scriptNotes, routeNotes...)
 	ruleSets := xraysql.RuleSets(b, ruleSetTags)
 
-	if len(route) == 0 && dns == nil && len(outbounds) == 0 && len(inbounds) == 0 {
+	if len(route) == 0 && dns == nil && len(outbounds) == 0 && len(inbounds) == 0 && len(endpoints) == 0 {
 		return ""
 	}
 
@@ -129,7 +129,7 @@ func readConfiguration(b *bundle.Bundle, db *sqlitex.DB, settings map[string]str
 		}
 	}
 
-	id := xraysql.Template(b, panel, "template:x-ui", route, core, inbounds, outbounds, ruleSets)
+	id := xraysql.Template(b, panel, "template:x-ui", route, core, inbounds, endpoints, outbounds, ruleSets)
 	xraysql.NoteOn(b, id, append(routeNotes, dnsNotes...))
 	if objOf(tpl, "policy") != nil {
 		xraysql.NoteOn(b, id, []string{

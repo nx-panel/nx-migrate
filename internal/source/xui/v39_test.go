@@ -3,6 +3,7 @@ package xui
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -42,8 +43,12 @@ func fixtureV39(t *testing.T) string {
 			VALUES (10,1,'spent',0,0,0,0,30,0,3,3), (10,1,'left',0,0,0,0,30,0,3,1)`, nil},
 		{
 			`INSERT INTO inbounds (id, remark, enable, listen, port, protocol, settings, stream_settings, tag, sniffing)
-			VALUES (11,'masque',1,'',9448,'masque',?,'{"network":"tcp"}','inbound-masque','')`,
-			[]any{`{"clients":[{"email":"mq","pass":"mq-secret","enable":true}],"address":["10.14.0.1/24"]}`},
+			VALUES (11,'masque',1,'',9448,'masque',?,?,'inbound-masque','')`,
+			[]any{
+				`{"clients":[{"email":"mq","password":"mq-secret","enable":true},{"email":"monday","password":"mon"}],"address":["10.14.0.1/24"],"mtu":1400}`,
+				`{"network":"masque","security":"tls","masqueSettings":{"path":"/.well-known/masque/ip/{target}/{ipproto}/"},
+				  "tlsSettings":{"alpn":["h3"],"certificates":[{"certificate":["CERT"],"key":["KEY"]}]}}`,
+			},
 		},
 		{
 			`INSERT INTO inbounds (id, remark, enable, listen, port, protocol, settings, stream_settings, tag, sniffing)
@@ -216,19 +221,37 @@ func TestExcludedFromSubscriptionsIsSaid(t *testing.T) {
 	}
 }
 
-// A MASQUE inbound stays behind; its client is still a customer, keeps the
-// secret (x-ui's pass key) as its password, and is limited to nothing.
-func TestMasqueClientComesAcross(t *testing.T) {
+// A MASQUE inbound is NX's masque-server endpoint, on the template; its
+// client keeps the secret as its password and reaches that endpoint alone.
+func TestMasqueInboundBecomesAnEndpoint(t *testing.T) {
 	b := readV39(t)
-	if find(t, b, "inbound:11").Severity != bundle.SevBlocked {
-		t.Error("the MASQUE inbound must stay blocked")
+	it := find(t, b, "endpoint:11")
+	got, _ := json.Marshal(payload(t, it))
+	want := `{"config":{"address":["10.14.0.1/24"],"listen":"::","listen_port":9448,"mtu":1400,"tag":"inbound-masque","tls":{"certificate":["CERT"],"enabled":true,"key":["KEY"]},"type":"masque-server","version":[3]},"tag":"inbound-masque","type":"masque-server"}`
+	if it.Severity == bundle.SevBlocked || string(got) != want {
+		t.Errorf("severity %s, payload\n got %s\nwant %s", it.Severity, got, want)
 	}
-	it := find(t, b, "client:mq")
+	if ids := find(t, b, "template:3x-ui").IDRefs["endpointIds"]; len(ids) != 1 || ids[0] != "endpoint:11" {
+		t.Errorf("the template's endpoints = %v", ids)
+	}
+
+	it = find(t, b, "client:mq")
 	p := payload(t, it)
 	if it.Severity == bundle.SevBlocked || p["config"].(map[string]any)["password"] != "mq-secret" {
 		t.Errorf("severity %s, config %v, notes %v", it.Severity, p["config"], it.Notes)
 	}
-	if _, ok := p["configFilter"]; ok {
-		t.Errorf("filter = %v", p["configFilter"])
+	f, _ := json.Marshal(p["configFilter"])
+	if !strings.HasPrefix(string(f), `{"inbounds":[{"field":"tag","op":"notIn","values":[`) || strings.Contains(string(f), "endpoints") {
+		t.Errorf("a MASQUE-only account's filter = %s, want off every inbound", f)
+	}
+	// One on an inbound and the MASQUE server needs no word about endpoints;
+	// one that was never on it is kept off.
+	f, _ = json.Marshal(payload(t, find(t, b, "client:monday"))["configFilter"])
+	if strings.Contains(string(f), "endpoints") {
+		t.Errorf("monday's filter = %s", f)
+	}
+	f, _ = json.Marshal(payload(t, find(t, b, "client:sunday"))["configFilter"])
+	if !strings.Contains(string(f), `"endpoints":[{"field":"tag","op":"notIn","values":["inbound-masque"]}]`) {
+		t.Errorf("sunday's filter = %s", f)
 	}
 }

@@ -73,7 +73,7 @@ type Account struct {
 	TrafficResetDay int
 	Enable          *bool
 	Conflicts       []string
-	Inbounds        []string // bundle item ids
+	Inbounds        []string // bundle item ids, the endpoints' among them
 	// The person behind the account: the Telegram id 3x-ui's bot messages, and
 	// the operator's note. First seen wins, like the credential merge — the
 	// same client on two inbounds is one customer.
@@ -221,14 +221,15 @@ func Settings(db *sqlitex.DB) map[string]string {
 }
 
 // Inbounds converts every inbound and collects the clients found inside them,
-// returning the bundle ids of the inbounds it produced. A WireGuard inbound
-// becomes an NX endpoint instead, which is where sing-box keeps it, and its
-// id is not in the returned list — a template selects inbounds, not endpoints.
+// returning the bundle ids a template carries: the inbounds it produced, and
+// the endpoints. A WireGuard inbound becomes an NX endpoint too, but its peers
+// arrive as written and serve no account, so it is on no template and its id
+// is not returned. A MASQUE one serves accounts, and is.
 //
 // renamed collects source tag → NX tag so the routing conversion can follow
 // a tag that had to be normalised. A rule pointing at a tag that no longer
 // exists is a config a node refuses in full.
-func Inbounds(b *bundle.Bundle, db *sqlitex.DB, p Panel, tags *normalize.Namer, accounts Accounts, renamed map[string]string) []string {
+func Inbounds(b *bundle.Bundle, db *sqlitex.DB, p Panel, tags *normalize.Namer, accounts Accounts, renamed map[string]string) (inbounds, endpoints []string) {
 	rows, err := db.Select("inbounds", []string{
 		"id", "up", "down", "total", "remark", "enable", "expiry_time", "listen",
 		"port", "protocol", "settings", "stream_settings", "tag", "sniffing",
@@ -236,10 +237,9 @@ func Inbounds(b *bundle.Bundle, db *sqlitex.DB, p Panel, tags *normalize.Namer, 
 	}, "id")
 	if err != nil {
 		b.Note("no inbounds were read: %v", err)
-		return nil
+		return nil, nil
 	}
 
-	var items []string
 	for _, r := range rows {
 		id := r.Int("id")
 		protocol := strings.ToLower(r.Str("protocol"))
@@ -262,10 +262,17 @@ func Inbounds(b *bundle.Bundle, db *sqlitex.DB, p Panel, tags *normalize.Namer, 
 			continue
 		}
 
-		conv := convert.Inbound(protocol, r.Str("listen"), port, settings, stream)
 		it := bundle.Item{
 			ID: "inbound:" + strconv.FormatInt(id, 10), Kind: bundle.KindInbound,
 			Name: res.Name, SourceName: sourceTag, Group: []string{group(protocol)},
+		}
+		var conv convert.XrayInbound
+		masque := convert.IsMasque(protocol)
+		if masque {
+			conv = convert.MasqueServer(r.Str("listen"), port, settings, stream)
+			it.ID, it.Kind = endpointID(id), bundle.KindEndpoint
+		} else {
+			conv = convert.Inbound(protocol, r.Str("listen"), port, settings, stream)
 		}
 		it.Set("protocol", protocol)
 		it.Set("port", strconv.Itoa(port))
@@ -292,10 +299,11 @@ func Inbounds(b *bundle.Bundle, db *sqlitex.DB, p Panel, tags *normalize.Namer, 
 			continue
 		}
 		conv.Config["tag"] = res.Name
-		payload, _ := json.Marshal(map[string]any{
-			"tag": res.Name, "type": conv.Type, "config": conv.Config, "remark": remark,
-		})
-		it.Payload = payload
+		body := map[string]any{"tag": res.Name, "type": conv.Type, "config": conv.Config}
+		if !masque { // an endpoint has no remark
+			body["remark"] = remark
+		}
+		it.Payload, _ = json.Marshal(body)
 		it.Set("type", conv.Type)
 		for _, n := range conv.Notes {
 			it.AddNote("%s", n)
@@ -306,13 +314,24 @@ func Inbounds(b *bundle.Bundle, db *sqlitex.DB, p Panel, tags *normalize.Namer, 
 		if r.Str("sniffing") != "" {
 			it.AddNote("sniffing was dropped — sing-box 1.12 and later express it as a route action, which NX sets on the template")
 		}
+		if masque {
+			it.AddNote("an account signs in with its name in NX and its password: a profile a customer already has keeps working while the address, the port and the certificate stay the same, unless the account had to be renamed or its password differs in NX (its own row says so)")
+			endpoints = append(endpoints, it.ID)
+		} else {
+			inbounds = append(inbounds, it.ID)
+		}
 		b.Add(it)
-		items = append(items, it.ID)
 
 		accounts.Merge(conv.Clients, protocol, it.ID)
 	}
-	return items
+	return inbounds, endpoints
 }
+
+// endpointPrefix starts the bundle id of an endpoint, which is how an
+// account's list tells the endpoints it is on from the inbounds.
+const endpointPrefix = "endpoint:"
+
+func endpointID(id int64) string { return endpointPrefix + strconv.FormatInt(id, 10) }
 
 // WireGuardEndpoint converts a WireGuard inbound into a sing-box endpoint. The
 // peers carry across; the panel-side key management does not.
@@ -321,7 +340,7 @@ func Inbounds(b *bundle.Bundle, db *sqlitex.DB, p Panel, tags *normalize.Namer, 
 // clients also keeps traffic rows under.
 func WireGuardEndpoint(b *bundle.Bundle, p Panel, id int64, res normalize.Result, protocol string, port int, settings convert.Obj) (emails []string) {
 	it := bundle.Item{
-		ID: "endpoint:" + strconv.FormatInt(id, 10), Kind: bundle.KindEndpoint,
+		ID: endpointID(id), Kind: bundle.KindEndpoint,
 		Name: res.Name, SourceName: res.Source, Group: []string{"wireguard"},
 	}
 	if protocol == "amneziawg" {
@@ -459,11 +478,30 @@ func Clients(b *bundle.Bundle, db *sqlitex.DB, settings map[string]string, accou
 	// against: one that serves no client in the old panel (a SOCKS inbound
 	// with its own accounts, say) would otherwise put a filter on everyone.
 	tagOf := convert.CarriedNames(b)
-	var allTags []string
-	for _, a := range accounts.Ordered() {
+	tagsOf := func(a *Account) (inbounds, endpoints []string) {
+		uncarried := false
 		for _, id := range a.Inbounds {
-			allTags = append(allTags, tagOf[id])
+			switch tag := tagOf[id]; {
+			case tag == "":
+				uncarried = true
+			case strings.HasPrefix(id, endpointPrefix):
+				endpoints = append(endpoints, tag)
+			default:
+				inbounds = append(inbounds, tag)
+			}
 		}
+		// Only an account left with nothing at all is the uncarried kind
+		// LimitToInbounds lets everywhere; one that keeps its MASQUE server
+		// was on none of the inbounds that came.
+		if uncarried && len(inbounds) == 0 && len(endpoints) == 0 {
+			inbounds = []string{""}
+		}
+		return inbounds, endpoints
+	}
+	var allIn, allEp []string
+	for _, a := range accounts.Ordered() {
+		in, ep := tagsOf(a)
+		allIn, allEp = append(allIn, in...), append(allEp, ep...)
 	}
 
 	peers := 0
@@ -577,11 +615,11 @@ func Clients(b *bundle.Bundle, db *sqlitex.DB, settings map[string]string, accou
 		}
 		if templateItem != "" && len(a.Inbounds) > 0 {
 			c.TemplateItems = []string{templateItem}
-			mine := make([]string, 0, len(a.Inbounds))
-			for _, id := range a.Inbounds {
-				mine = append(mine, tagOf[id])
+			in, ep := tagsOf(a)
+			convert.LimitToInbounds(&c, in, allIn)
+			if !c.OnlyUncarried { // that one is limited to nothing at all
+				convert.LimitToEndpoints(&c, ep, allEp)
 			}
-			convert.LimitToInbounds(&c, mine, allTags)
 		}
 
 		it := convert.ClientItem(c, names)
@@ -723,11 +761,12 @@ func Outbound(b *bundle.Bundle, tags *normalize.Namer, rc convert.RouteContext, 
 
 // Template builds the one NX template these panels reduce to: the routing
 // and DNS they ran, plus the selection of everything else that was converted.
-func Template(b *bundle.Bundle, p Panel, id string, route convert.Obj, core map[string]any, inbounds, outbounds, ruleSets []string) string {
+func Template(b *bundle.Bundle, p Panel, id string, route convert.Obj, core map[string]any, inbounds, endpoints, outbounds, ruleSets []string) string {
 	payload := map[string]any{
 		"name":       p.Name,
 		"remark":     "routing, DNS and egress carried over from " + p.Name,
 		"inboundIds": []uint{}, "outboundIds": []uint{}, "ruleSetIds": []uint{},
+		"endpointIds": []uint{},
 	}
 	if len(route) > 0 {
 		payload["route"] = route
@@ -742,6 +781,7 @@ func Template(b *bundle.Bundle, p Panel, id string, route convert.Obj, core map[
 		Payload: body,
 		IDRefs: map[string][]string{
 			"inboundIds": inbounds, "outboundIds": outbounds, "ruleSetIds": ruleSets,
+			"endpointIds": endpoints,
 		},
 	}
 	if rules, ok := route["rules"].([]convert.Obj); ok {
@@ -749,6 +789,9 @@ func Template(b *bundle.Bundle, p Panel, id string, route convert.Obj, core map[
 	}
 	it.Set("inbounds", strconv.Itoa(len(inbounds)))
 	it.Set("outbounds", strconv.Itoa(len(outbounds)))
+	if len(endpoints) > 0 {
+		it.Set("endpoints", strconv.Itoa(len(endpoints)))
+	}
 	it.Set("rule sets", strconv.Itoa(len(ruleSets)))
 	it.AddNote("check the rules before assigning this template to a node: Xray and sing-box do not name every condition the same way, and anything with no equivalent was dropped")
 	b.Add(it)

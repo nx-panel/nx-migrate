@@ -112,7 +112,7 @@ type Client struct {
 	// counts its cycle from a date of its own, rather than from the day the
 	// account arrives in NX. 0 lets the panel open the cycle itself.
 	NextReset int64
-	// EndpointTags narrows the account to these WireGuard endpoints, the way
+	// EndpointTags narrows the account to these endpoints, the way
 	// InboundTags narrows its inbounds. Set it with LimitToEndpoints.
 	EndpointTags []string
 	// InboundsOff and EndpointsOff are every one of them, for an account the
@@ -121,7 +121,7 @@ type Client struct {
 	InboundsOff  []string
 	EndpointsOff []string
 	// OnlyUncarried is an account the old panel had only on inbounds that
-	// cannot come to NX (MASQUE, an unknown transport…). It is not limited.
+	// cannot come to NX (XDRIVE, an unknown transport…). It is not limited.
 	OnlyUncarried bool
 }
 
@@ -151,7 +151,7 @@ const MaxFilterValues = 64
 // it would reach nothing — and its row says so.
 //
 // An empty mine is an account on none of them (a PasarGuard account whose
-// groups reach only WireGuard): it is kept off every one.
+// groups reach only endpoints): it is kept off every one.
 func LimitToInbounds(c *Client, mine, all []string) {
 	if len(mine) == 0 {
 		c.InboundsOff = offAll(all)
@@ -175,7 +175,8 @@ func offAll(all []string) []string {
 	return out
 }
 
-// LimitToEndpoints is LimitToInbounds for the account's WireGuard endpoints.
+// LimitToEndpoints is LimitToInbounds for the account's endpoints (WireGuard,
+// MASQUE).
 func LimitToEndpoints(c *Client, mine, all []string) {
 	c.EndpointTags, _ = limitTags(mine, all)
 	if len(c.EndpointTags) > 0 {
@@ -276,7 +277,7 @@ func ClientItem(c Client, namer *normalize.Namer) bundle.Item {
 	for _, sec := range []struct {
 		key, what string
 		tags      []string
-	}{{"inbounds", "inbounds", c.InboundTags}, {"endpoints", "WireGuard endpoints", c.EndpointTags}} {
+	}{{"inbounds", "inbounds", c.InboundTags}, {"endpoints", "endpoints", c.EndpointTags}} {
 		switch n := len(sec.tags); {
 		case n > MaxFilterValues:
 			filterNote = fmt.Sprintf("the old panel had this account on %d of its %s, more than the %d one config filter can name, so it is on every one of its template — narrow it in NX if that matters", n, sec.what, MaxFilterValues)
@@ -338,13 +339,13 @@ func ClientItem(c Client, namer *normalize.Namer) bundle.Item {
 		it.Set("limited to", strings.Join(c.InboundTags, ", "))
 	}
 	if n := len(c.EndpointTags); n > 0 && n <= MaxFilterValues {
-		it.Set("wireguard limited to", strings.Join(c.EndpointTags, ", "))
+		it.Set("endpoints limited to", strings.Join(c.EndpointTags, ", "))
 	}
 	if n := len(c.EndpointsOff); n > 0 && n <= MaxFilterValues && len(c.EndpointTags) == 0 {
-		it.Set("wireguard", "none")
+		it.Set("endpoints", "none")
 	}
 	if n := len(c.InboundsOff); n > 0 && n <= MaxFilterValues && len(c.InboundTags) == 0 {
-		it.Set("inbounds", "none (WireGuard only)")
+		it.Set("inbounds", "none (endpoints only)")
 	}
 	if res.Changed {
 		it.AddNote("%s", res.Note)

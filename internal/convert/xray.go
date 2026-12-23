@@ -109,8 +109,8 @@ func ProtocolFor(protocol string, stream Obj) (string, bool) {
 			return "hysteria", true
 		}
 		return "hysteria2", true
-	case "wireguard", "amneziawg":
-		// Both are endpoints in sing-box, not inbounds. Handled separately.
+	case "wireguard", "amneziawg", "masque":
+		// These are endpoints in sing-box, not inbounds. Handled separately.
 		return "", false
 	}
 	return "", false
@@ -126,6 +126,8 @@ func Inbound(protocol string, listen string, port int, settings, stream Obj) Xra
 		switch strings.ToLower(protocol) {
 		case "wireguard", "amneziawg":
 			out.Blocked = "WireGuard is an endpoint in NX, not an inbound; it is listed under Endpoints instead"
+		case "masque":
+			out.Blocked = "MASQUE is an endpoint in NX, not an inbound; it is listed under Endpoints instead"
 		case "dokodemo-door", "tunnel":
 			out.Blocked = "a port-forwarding inbound has no NX equivalent — build it as routing instead"
 		default:
@@ -374,8 +376,8 @@ func applyStream(out *XrayInbound, stream Obj) {
 	default:
 		// The clients of an inbound speak its transport; one created without
 		// it is an inbound nobody can reach, which is worse than none. XDRIVE
-		// and MASQUE (3x-ui v3.10, x-ui v1.13, PasarGuard v5.5) are the ones
-		// that exist today.
+		// (3x-ui v3.10, x-ui v1.13, PasarGuard v5.5) is the one that exists
+		// today; MASQUE belongs to its own protocol (MasqueServer).
 		out.Blocked = fmt.Sprintf("the %q transport has no sing-box equivalent, so this cannot be carried — nothing could connect through it without that transport; rebuild it in NX with a transport NX serves", network)
 		return
 	}
@@ -711,6 +713,8 @@ func Outbound(o Obj) (typ string, config Obj, notes []string, ok bool) {
 		return protocol, cfg, stub.Notes, true
 	case "wireguard":
 		return "", nil, []string{"WireGuard egress is an endpoint in NX, not an outbound"}, false
+	case "masque":
+		return "", nil, []string{"MASQUE egress, WARP over it included, is an endpoint in NX, not an outbound — add it there"}, false
 	}
 	return "", nil, []string{fmt.Sprintf("sing-box has no outbound of type %q", protocol)}, false
 }
