@@ -37,6 +37,15 @@ type XrayInbound struct {
 	Clients []XrayClient
 }
 
+// noun is what a note calls the row: a MASQUE inbound arrives as an endpoint,
+// and a note on it that said "this inbound" would name something NX has not.
+func (x *XrayInbound) noun() string {
+	if x.Type == "masque-server" {
+		return "endpoint"
+	}
+	return "inbound"
+}
+
 // XrayClient is one entry of an Xray inbound's settings.clients array.
 type XrayClient struct {
 	Email    string
@@ -127,6 +136,9 @@ func Inbound(protocol string, listen string, port int, settings, stream Obj) Xra
 		case "wireguard", "amneziawg":
 			out.Blocked = "WireGuard is an endpoint in NX, not an inbound; it is listed under Endpoints instead"
 		case "masque":
+			// Every reader hands a MASQUE inbound to MasqueServer before it
+			// gets here; this is for one that does not, as the WireGuard line
+			// above is.
 			out.Blocked = "MASQUE is an endpoint in NX, not an inbound; it is listed under Endpoints instead"
 		case "dokodemo-door", "tunnel":
 			out.Blocked = "a port-forwarding inbound has no NX equivalent — build it as routing instead"
@@ -211,6 +223,11 @@ func clientsFrom(protocol string, settings Obj) []XrayClient {
 		return nil
 	}
 	raw, _ := settings["clients"].([]any)
+	if settings["clients"] == nil && IsMasque(protocol) {
+		// Xray's MASQUE server has two names for the list and takes `clients`
+		// whenever it is there, empty or not; `users` is read without it.
+		raw, _ = settings["users"].([]any)
+	}
 	out := make([]XrayClient, 0, len(raw))
 	for _, entry := range raw {
 		c, ok := entry.(Obj)
@@ -450,8 +467,8 @@ func applyFinalMask(out *XrayInbound, stream Obj) {
 	}
 	if len(other) > 0 {
 		out.Notes = append(out.Notes, fmt.Sprintf(
-			"the finalmask layer (%s) was dropped — sing-box has no equivalent, so clients of this inbound need their new link",
-			strings.Join(other, ", ")))
+			"the finalmask layer (%s) was dropped — sing-box has no equivalent, so clients of this %s need their new link",
+			strings.Join(other, ", "), out.noun()))
 	}
 }
 
@@ -533,7 +550,7 @@ func applyTLS(out *XrayInbound, stream Obj) {
 		if sn := str(t["serverName"]); sn != "" {
 			tls["server_name"] = sn
 		}
-		if alpn := stringsOf(t["alpn"]); len(alpn) > 0 {
+		if alpn := alpnOf(t["alpn"]); len(alpn) > 0 {
 			tls["alpn"] = alpn
 		}
 		if v := str(t["minVersion"]); v != "" {
@@ -609,7 +626,7 @@ func applyCertificates(out *XrayInbound, tls, t Obj) {
 	}
 	if len(certs) == 0 {
 		out.Notes = append(out.Notes,
-			"TLS is on but no certificate came across — assign an NX panel certificate or the node's own before enabling this inbound")
+			fmt.Sprintf("TLS is on but no certificate came across — assign an NX panel certificate or the node's own before enabling this %s", out.noun()))
 	}
 }
 
@@ -1127,6 +1144,23 @@ func stringsOf(v any) []string {
 		return t
 	}
 	return nil
+}
+
+// alpnOf reads a TLS ALPN list. Xray takes one string for a list as well and
+// splits it on its commas ("h2,h3"); the names inside a list are left as they
+// are, which is Xray's reading too.
+func alpnOf(v any) []string {
+	s, ok := v.(string)
+	if !ok {
+		return stringsOf(v)
+	}
+	var out []string
+	for _, name := range strings.Split(s, ",") {
+		if name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func stringsIn(v any) []string {

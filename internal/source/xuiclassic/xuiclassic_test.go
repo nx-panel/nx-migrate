@@ -61,6 +61,13 @@ func fixture(t *testing.T, withTables bool) string {
 	exec(`INSERT INTO inbounds (id, remark, enable, listen, port, protocol, settings, stream_settings, tag, sniffing)
 		VALUES (4,'dd',1,'',1080,'Dokodemo-door','{}','{}','in-dd','')`)
 
+	// MASQUE (x-ui v1.13) keeps a client's secret under `pass`, Xray's own
+	// name for it.
+	mq := `{"clients":[{"email":"mq","pass":"mq-secret","enable":true}],"address":["10.14.0.1/24","fd14::1/64"],"mtu":1400}`
+	exec(`INSERT INTO inbounds (id, remark, enable, listen, port, protocol, settings, stream_settings, tag, sniffing)
+		VALUES (5,'mq',1,'',8444,'masque',?,?,'in-mq','')`, mq,
+		`{"network":"masque","security":"tls","masqueSettings":{"path":"/mq"},"tlsSettings":{"alpn":["h3"],"certificates":[{"certificate":["CERT"],"key":["KEY"]}]}}`)
+
 	exec(`INSERT INTO client_traffics (inbound_id, enable, email, up, down, expiry_time, total, reset)
 		VALUES (1,1,'ali',10,20,1772323200000,107374182400,0)`)
 
@@ -230,6 +237,36 @@ func TestWireGuardPeersAreReadFromClients(t *testing.T) {
 
 // Hysteria keeps its secret under `auth` here, and losing it means the account
 // silently stops working.
+// A MASQUE inbound of this line is NX's masque-server endpoint, on the
+// template; its client keeps the secret it had under `pass` and is on that
+// server alone, and the others are kept off it.
+func TestMasqueInboundBecomesAnEndpoint(t *testing.T) {
+	b := read(t, true)
+	it := find(t, b, "endpoint:5")
+	got, _ := json.Marshal(payload(t, it))
+	want := `{"config":{"address":["10.14.0.1/24","fd14::1/64"],"listen":"::","listen_port":8444,"mtu":1400,"path":"/mq","tag":"in-mq","tls":{"certificate":["CERT"],"enabled":true,"key":["KEY"]},"type":"masque-server","version":[3]},"tag":"in-mq","type":"masque-server"}`
+	if it.Severity == bundle.SevBlocked || it.Kind != bundle.KindEndpoint || string(got) != want {
+		t.Errorf("severity %s, kind %s, payload\n got %s\nwant %s", it.Severity, it.Kind, got, want)
+	}
+	if ids := find(t, b, "template:x-ui").IDRefs["endpointIds"]; len(ids) != 1 || ids[0] != "endpoint:5" {
+		t.Errorf("the template's endpoints = %v", ids)
+	}
+
+	mq := find(t, b, "client:mq")
+	p := payload(t, mq)
+	if mq.Severity == bundle.SevBlocked || p["config"].(map[string]any)["password"] != "mq-secret" {
+		t.Errorf("severity %s, config %v, notes %v", mq.Severity, p["config"], mq.Notes)
+	}
+	f, _ := json.Marshal(p["configFilter"])
+	if string(f) != `{"inbounds":[{"field":"tag","op":"notIn","values":["in-443","in-8443"]}]}` {
+		t.Errorf("the MASQUE client's filter = %s, want off both inbounds and no endpoint rule", f)
+	}
+	f, _ = json.Marshal(payload(t, find(t, b, "client:ali"))["configFilter"])
+	if string(f) != `{"endpoints":[{"field":"tag","op":"notIn","values":["in-mq"]}]}` {
+		t.Errorf("ali's filter = %s, want off the MASQUE server alone", f)
+	}
+}
+
 func TestHysteriaAuthIsTakenAsThePassword(t *testing.T) {
 	b := read(t, true)
 	cfg := payload(t, find(t, b, "client:ali"))["config"].(map[string]any)

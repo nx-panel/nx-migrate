@@ -852,11 +852,34 @@ accounts are limited to it the way they are to inbounds.
   itself is dropped; the endpoint's `version` says it.
 - **The path.** Xray's default `/.well-known/masque/ip/*/*/` and NX's
   `/.well-known/masque/ip/{target}/{ipproto}/` are one path, so either is left
-  to the default; any other is kept as written.
+  to the default; any other is kept as written. One the node's template
+  parser cannot take (no leading `/`, or anything but visible ASCII) blocks
+  the row.
+- **Address and MTU** are held to what Xray takes (`infra/conf/masque.go`). An
+  address that is not a prefix, a bare address included, blocks the row the
+  way an empty list does: Xray refuses it, so nobody was served. An MTU
+  outside 1280–65535 is dropped and said.
+- **The accounts** are under `clients` or `users`, and Xray takes `clients`
+  whenever it is there, empty or not; the reading is the same.
+- **The ALPN as one string** (`"h2,h3"`) is split on its commas, as Xray's
+  `StringList` does, for a MASQUE server and for every inbound.
+- **REALITY.** Xray runs MASQUE over TLS alone, so a server set to REALITY
+  served nobody: it arrives on plain TLS with no certificate and one sentence,
+  and none of an inbound's REALITY notes.
+- **Who is kept off it.** NX gives every account of the template a login, so
+  an account is measured against every endpoint the template carries, not
+  against the ones somebody was on: a server that came with no account would
+  otherwise be gained by everybody. The same holds for the Marzban line's
+  endpoints, the managed WireGuard included.
 - **The login.** 3x-ui and x-ui sign an account in with its email, which is its
   name in NX, so a profile a customer already has keeps working over HTTP/3.
   PasarGuard signs in with the account's number, so its customers need the new
-  link, and the row says so.
+  link, and the row says so. Marzban builds no users for such an inbound:
+  the ones written into it by hand are no accounts, and the row says they
+  were not carried.
+- **The notes** such a row shares with an inbound (switched off, kept out of
+  subscriptions, no certificate, a dropped finalmask) say "server" or
+  "endpoint".
 - **A certificate that is a path on the old server** needs a panel certificate
   assigned: NX puts the endpoint in subscriptions only once it knows it.
 - A MASQUE or WARP *outbound* is not carried. It is an endpoint in NX, and the

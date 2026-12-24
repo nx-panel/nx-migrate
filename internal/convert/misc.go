@@ -31,3 +31,9 @@ func RandomPassword() string {
 func DisabledInboundNote(panel string) string {
 	return "this inbound was switched off in " + panel + "; NX has no off switch for an inbound, so it serves on every node whose template selects it — untick it here if it should stay off"
 }
+
+// DisabledServerNote is DisabledInboundNote for an inbound that arrives as an
+// endpoint (a MASQUE server), which NX has no switch for either.
+func DisabledServerNote(panel string) string {
+	return "this server was switched off in " + panel + "; NX has no off switch for an endpoint, so it serves on every node whose template selects it — untick it here if it should stay off"
+}

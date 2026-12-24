@@ -37,7 +37,7 @@ func TestPasarGuardMasqueBecomesAnEndpoint(t *testing.T) {
 		{"tag":"bare","protocol":"masque","port":8444,"settings":{}}]}`), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	convertCore(b, normalize.NewNamer(), cfg, "main", "template:core-1")
+	convertCore(b, normalize.NewNamer(), cfg, "main", "template:core-1", true)
 
 	it, p := get(t, b, "endpoint:MQ")
 	c := p["config"].(map[string]any)
@@ -61,6 +61,38 @@ func TestPasarGuardMasqueBecomesAnEndpoint(t *testing.T) {
 	a := m.of(marzbanUser{GroupIDs: []int64{1}}, map[int64]pgGroup{1: {Tags: []string{"MQ"}}}, true)
 	if len(a.inbounds) != 0 || len(a.endpoints) != 1 || a.endpoints[0] != "MQ" {
 		t.Errorf("a MASQUE group reaches %+v", a)
+	}
+}
+
+// Marzban builds no users for a MASQUE inbound, and nobody signs in by a
+// number there: the sentence about PasarGuard's logins is not said, and the
+// users somebody wrote into the inbound, who are no accounts, are said to
+// have stayed behind rather than dropped without a word.
+func TestMarzbanMasqueSaysWhatStayedBehind(t *testing.T) {
+	b := &bundle.Bundle{Source: bundle.SourceInfo{Panel: "Marzban"}}
+	var cfg convert.Obj
+	const stream = `"streamSettings":{"network":"masque","security":"tls","tlsSettings":{"certificates":[{"certificate":["C"],"key":["K"]}]}}`
+	if err := json.Unmarshal([]byte(`{"inbounds":[
+		{"tag":"own","protocol":"masque","port":8443,"settings":{"users":[{"email":"a","pass":"b"},{"email":"c","pass":"d"}],"address":["10.14.0.1/24"]},`+stream+`},
+		{"tag":"empty","protocol":"masque","port":8444,"settings":{"address":["10.15.0.1/24"]},`+stream+`}]}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	convertCore(b, normalize.NewNamer(), cfg, "Marzban", "template:core", false)
+
+	own, p := get(t, b, "endpoint:own")
+	notes := strings.Join(own.Notes, " ")
+	if own.Severity == bundle.SevBlocked || p["remark"] != nil ||
+		!strings.Contains(notes, "the 2 user(s) written into this server's own settings were not carried") {
+		t.Errorf("severity %s, payload %v, notes %v", own.Severity, p, own.Notes)
+	}
+	empty, _ := get(t, b, "endpoint:empty")
+	for _, it := range []bundle.Item{own, empty} {
+		if n := strings.Join(it.Notes, " "); strings.Contains(n, "with its number") {
+			t.Errorf("%s: a note speaks of PasarGuard's login: %v", it.ID, it.Notes)
+		}
+	}
+	if strings.Contains(strings.Join(empty.Notes, " "), "were not carried") {
+		t.Errorf("empty: %v", empty.Notes)
 	}
 }
 
@@ -216,8 +248,13 @@ func TestMarzbanExclusionsBecomeFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, p := get(t, b, "client:full"); p["configFilter"] != nil {
-		t.Errorf("full: %v", p["configFilter"])
+	// On both inbounds, so no inbound rule. The core's WireGuard endpoint is
+	// on the template and no Marzban account was a peer of it: each is kept
+	// off it, where measuring against the endpoints somebody reached (none)
+	// made every account a peer.
+	_, p := get(t, b, "client:full")
+	if f, _ := json.Marshal(p["configFilter"]); string(f) != `{"endpoints":[{"field":"tag","op":"notIn","values":["WG"]}]}` {
+		t.Errorf("full: %s", f)
 	}
 	it, _ := get(t, b, "client:noB")
 	if it.Detail["limited to"] != "A" {

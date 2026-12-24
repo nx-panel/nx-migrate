@@ -280,13 +280,21 @@ func Inbounds(b *bundle.Bundle, db *sqlitex.DB, p Panel, tags *normalize.Namer, 
 		it.Set("clients", strconv.Itoa(len(conv.Clients)))
 		if !r.Bool("enable") {
 			it.Set("enabled in "+p.Name, "no")
-			it.AddNote("%s", convert.DisabledInboundNote(p.Name))
+			if masque {
+				it.AddNote("%s", convert.DisabledServerNote(p.Name))
+			} else {
+				it.AddNote("%s", convert.DisabledInboundNote(p.Name))
+			}
 		}
 		if r.Bool("exclude_from_sub") {
 			// 3x-ui v3.9: the inbound serves its clients but its links are
 			// left out of their subscription.
 			it.Set("in subscriptions", "no")
-			it.AddNote("%s kept this inbound out of its subscriptions (its clients connected with links given some other way); NX lists every inbound of an account's templates in its subscription, so this one will appear there", p.Name)
+			if masque {
+				it.AddNote("%s kept this server out of its subscriptions (its clients connected with links given some other way); NX lists every endpoint of an account's templates in its subscription, so this one will appear there", p.Name)
+			} else {
+				it.AddNote("%s kept this inbound out of its subscriptions (its clients connected with links given some other way); NX lists every inbound of an account's templates in its subscription, so this one will appear there", p.Name)
+			}
 		}
 
 		if conv.Blocked != "" {
@@ -500,8 +508,19 @@ func Clients(b *bundle.Bundle, db *sqlitex.DB, settings map[string]string, accou
 	}
 	var allIn, allEp []string
 	for _, a := range accounts.Ordered() {
-		in, ep := tagsOf(a)
-		allIn, allEp = append(allIn, in...), append(allEp, ep...)
+		in, _ := tagsOf(a)
+		allIn = append(allIn, in...)
+	}
+	// Every endpoint of the template, not only the ones somebody was on: NX
+	// gives each account of the template a login on a MASQUE server, so one
+	// that came with no account would otherwise gain them all.
+	for _, it := range b.Items {
+		if it.ID != templateItem {
+			continue
+		}
+		for _, id := range it.IDRefs["endpointIds"] {
+			allEp = append(allEp, tagOf[id])
+		}
 	}
 
 	peers := 0

@@ -133,7 +133,7 @@ func readCores(ctx context.Context, c *httpx.Client, b *bundle.Bundle, tags *nor
 			b.Note("the panel returned an Xray configuration this tool could not parse")
 			return nil
 		}
-		return appendIf(nil, convertCore(b, tags, cfg, b.Source.Panel, "template:core"))
+		return appendIf(nil, convertCore(b, tags, cfg, b.Source.Panel, "template:core", false))
 	}
 	if st := httpx.Status(err); st == http.StatusNotFound || st == http.StatusMethodNotAllowed {
 		var list struct {
@@ -159,7 +159,7 @@ func readCores(ctx context.Context, c *httpx.Client, b *bundle.Bundle, tags *nor
 				if name == "" {
 					name = fmt.Sprintf("%s core %d", b.Source.Panel, core.ID)
 				}
-				templates = appendIf(templates, convertCore(b, tags, cfg, name, fmt.Sprintf("template:core-%d", core.ID)))
+				templates = appendIf(templates, convertCore(b, tags, cfg, name, fmt.Sprintf("template:core-%d", core.ID), true))
 			}
 			return templates
 		}
@@ -174,7 +174,9 @@ func readCores(ctx context.Context, c *httpx.Client, b *bundle.Bundle, tags *nor
 
 // convertCore turns one Xray configuration into its inbounds, outbounds and
 // rule sets plus the template that joins them, and returns the template's id.
-func convertCore(b *bundle.Bundle, tags *normalize.Namer, cfg convert.Obj, name, itemID string) string {
+// pasarguard is a core out of /api/cores, which only PasarGuard has: the two
+// panels fill a MASQUE inbound differently (convertMasque).
+func convertCore(b *bundle.Bundle, tags *normalize.Namer, cfg convert.Obj, name, itemID string, pasarguard bool) string {
 	var inbounds, outbounds, endpoints []string
 
 	rc := convert.RouteContext{Blocked: map[string]bool{}, Renamed: map[string]string{}}
@@ -189,7 +191,7 @@ func convertCore(b *bundle.Bundle, tags *normalize.Namer, cfg convert.Obj, name,
 				continue
 			}
 			if p, _ := o["protocol"].(string); convert.IsMasque(p) {
-				endpoints = appendIf(endpoints, convertMasque(b, tags, i, o, rc))
+				endpoints = appendIf(endpoints, convertMasque(b, tags, i, o, rc, pasarguard))
 				continue
 			}
 			inbounds = appendIf(inbounds, convertInbound(b, tags, i, o, rc))
@@ -244,45 +246,66 @@ func convertCore(b *bundle.Bundle, tags *normalize.Namer, cfg convert.Obj, name,
 	return it.ID
 }
 
-func convertInbound(b *bundle.Bundle, tags *normalize.Namer, i int, o convert.Obj, rc convert.RouteContext) string {
+// coreItem starts the row of one inbound of a core: its NX tag, which the
+// routing follows, and the item under the id its kind takes, with the two
+// details every one of them shows. An endpoint is listed under its protocol.
+func coreItem(tags *normalize.Namer, i int, o convert.Obj, rc convert.RouteContext, kind bundle.Kind, protocol string) (it bundle.Item, res normalize.Result, port int) {
 	tag, _ := o["tag"].(string)
 	if tag == "" {
 		tag = fmt.Sprintf("inbound-%d", i+1)
 	}
-	protocol, _ := o["protocol"].(string)
-	res := tags.Tag(tag, fmt.Sprintf("inbound-%d", i+1))
+	res = tags.Tag(tag, fmt.Sprintf("inbound-%d", i+1))
 	rc.Renamed[tag] = res.Name
-
-	listen, _ := o["listen"].(string)
-	port := 0
 	if p, ok := o["port"].(float64); ok {
 		port = int(p)
 	}
-	conv := convert.Inbound(protocol, listen, port,
-		objOf(o, "settings"), objOf(o, "streamSettings"))
-
-	it := bundle.Item{
-		ID: "inbound:" + res.Name, Kind: bundle.KindInbound,
+	prefix := "inbound:"
+	if kind == bundle.KindEndpoint {
+		prefix = "endpoint:"
+	}
+	it = bundle.Item{
+		ID: prefix + res.Name, Kind: kind,
 		Name: res.Name, SourceName: tag, Group: []string{groupOf(protocol)},
 	}
 	it.Set("protocol", protocol)
 	it.Set("port", strconv.Itoa(port))
+	return it, res, port
+}
+
+// carry puts a converted inbound on its row: the payload, with its old tag as
+// the remark an inbound has and an endpoint has not, and what the conversion
+// had to say. A blocked one goes into the bundle as it is, and false is
+// returned.
+func carry(b *bundle.Bundle, it *bundle.Item, res normalize.Result, conv convert.XrayInbound) bool {
 	if conv.Blocked != "" {
 		it.Block("%s", conv.Blocked)
-		b.Add(it)
-		return ""
+		b.Add(*it)
+		return false
 	}
 	conv.Config["tag"] = res.Name
-	payload, _ := json.Marshal(map[string]any{
-		"tag": res.Name, "type": conv.Type, "config": conv.Config, "remark": tag,
-	})
-	it.Payload = payload
+	body := map[string]any{"tag": res.Name, "type": conv.Type, "config": conv.Config}
+	if it.Kind == bundle.KindInbound {
+		body["remark"] = it.SourceName
+	}
+	it.Payload, _ = json.Marshal(body)
 	it.Set("type", conv.Type)
 	for _, n := range conv.Notes {
 		it.AddNote("%s", n)
 	}
 	if res.Changed {
 		it.AddNote("%s", res.Note)
+	}
+	return true
+}
+
+func convertInbound(b *bundle.Bundle, tags *normalize.Namer, i int, o convert.Obj, rc convert.RouteContext) string {
+	protocol, _ := o["protocol"].(string)
+	it, res, port := coreItem(tags, i, o, rc, bundle.KindInbound, protocol)
+	listen, _ := o["listen"].(string)
+	conv := convert.Inbound(protocol, listen, port,
+		objOf(o, "settings"), objOf(o, "streamSettings"))
+	if !carry(b, &it, res, conv) {
+		return ""
 	}
 	it.AddNote("Marzban advertises this inbound through its own Hosts list (addresses, SNI, fragment); NX advertises the node's address instead, so check the generated links")
 	b.Add(it)
@@ -298,22 +321,7 @@ func convertInbound(b *bundle.Bundle, tags *normalize.Namer, i int, o convert.Ob
 // One without an address list is a hand-written static-peer inbound, which
 // NX cannot reproduce on its own, and is said.
 func convertWireGuard(b *bundle.Bundle, tags *normalize.Namer, i int, o convert.Obj, rc convert.RouteContext) string {
-	tag, _ := o["tag"].(string)
-	if tag == "" {
-		tag = fmt.Sprintf("inbound-%d", i+1)
-	}
-	res := tags.Tag(tag, fmt.Sprintf("inbound-%d", i+1))
-	rc.Renamed[tag] = res.Name
-	port := 0
-	if p, ok := o["port"].(float64); ok {
-		port = int(p)
-	}
-	it := bundle.Item{
-		ID: "endpoint:" + res.Name, Kind: bundle.KindEndpoint,
-		Name: res.Name, SourceName: tag, Group: []string{"wireguard"},
-	}
-	it.Set("protocol", "wireguard")
-	it.Set("port", strconv.Itoa(port))
+	it, res, port := coreItem(tags, i, o, rc, bundle.KindEndpoint, "wireguard")
 	cfg, ok := convert.ManagedWireGuard(res.Name, port, objOf(o, "settings"))
 	if !ok {
 		it.Block("a WireGuard inbound with no address list is one whose peers were written by hand; NX gives every account of a template its own peer instead — rebuild it as a WireGuard endpoint in NX")
@@ -339,44 +347,25 @@ func convertWireGuard(b *bundle.Bundle, tags *normalize.Namer, i int, o convert.
 	return it.ID
 }
 
-// convertMasque carries an Xray MASQUE inbound (PasarGuard v5.5) as NX's
-// masque-server endpoint, on the core's template like the managed WireGuard.
-// PasarGuard signs each account in with its number there and NX with its name,
-// so the profiles customers hold stop working and the row says so.
-func convertMasque(b *bundle.Bundle, tags *normalize.Namer, i int, o convert.Obj, rc convert.RouteContext) string {
-	tag, _ := o["tag"].(string)
-	if tag == "" {
-		tag = fmt.Sprintf("inbound-%d", i+1)
-	}
-	res := tags.Tag(tag, fmt.Sprintf("inbound-%d", i+1))
-	rc.Renamed[tag] = res.Name
+// convertMasque carries an Xray MASQUE inbound as NX's masque-server endpoint,
+// on the core's template like the managed WireGuard. PasarGuard (v5.5) builds
+// its users from the accounts and signs each in with its number where NX uses
+// its name, so the profiles customers hold stop working and the row says so.
+// Marzban builds none: whoever such an inbound served was written into it by
+// hand, is no account, and is said to have stayed behind.
+func convertMasque(b *bundle.Bundle, tags *normalize.Namer, i int, o convert.Obj, rc convert.RouteContext, pasarguard bool) string {
+	it, res, port := coreItem(tags, i, o, rc, bundle.KindEndpoint, "masque")
 	listen, _ := o["listen"].(string)
-	port := 0
-	if p, ok := o["port"].(float64); ok {
-		port = int(p)
-	}
-	it := bundle.Item{
-		ID: "endpoint:" + res.Name, Kind: bundle.KindEndpoint,
-		Name: res.Name, SourceName: tag, Group: []string{"masque"},
-	}
-	it.Set("protocol", "masque")
-	it.Set("port", strconv.Itoa(port))
 	conv := convert.MasqueServer(listen, port, objOf(o, "settings"), objOf(o, "streamSettings"))
-	if conv.Blocked != "" {
-		it.Block("%s", conv.Blocked)
-		b.Add(it)
+	if !carry(b, &it, res, conv) {
 		return ""
 	}
-	conv.Config["tag"] = res.Name
-	it.Payload, _ = json.Marshal(map[string]any{"tag": res.Name, "type": conv.Type, "config": conv.Config})
-	it.Set("type", conv.Type)
-	for _, n := range conv.Notes {
-		it.AddNote("%s", n)
+	switch {
+	case pasarguard:
+		it.AddNote("%s signed each account in here with its number in the panel; NX uses its name, so every customer of this server needs the new link or subscription", b.Source.Panel)
+	case len(conv.Clients) > 0:
+		it.AddNote("the %d user(s) written into this server's own settings were not carried: they are no accounts of %s — create them in NX and put them on this endpoint", len(conv.Clients), b.Source.Panel)
 	}
-	if res.Changed {
-		it.AddNote("%s", res.Note)
-	}
-	it.AddNote("%s signed each account in here with its number in the panel; NX uses its name, so every customer of this server needs the new link or subscription", b.Source.Panel)
 	b.Add(it)
 	return it.ID
 }
@@ -564,7 +553,12 @@ func readUsers(ctx context.Context, c *httpx.Client, b *bundle.Bundle, admins ma
 	for i, u := range users {
 		reach[i] = m.of(u, groups, pasarguard)
 		allIn = append(allIn, reach[i].inbounds...)
-		allEp = append(allEp, reach[i].endpoints...)
+	}
+	// Every endpoint that came, not only the ones somebody reached: NX makes
+	// each account of the template a peer or a login on them, so one nobody
+	// was on would otherwise gain them all.
+	for _, names := range m.endpoint {
+		allEp = append(allEp, names...)
 	}
 	names := normalize.NewNamer()
 	var olds []sublink.Old

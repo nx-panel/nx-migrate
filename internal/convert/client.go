@@ -202,7 +202,9 @@ func limitTags(mine, all []string) (tags []string, onlyUncarried bool) {
 		return nil, len(mine) > 0
 	}
 	for _, t := range all {
-		if !have[t] {
+		// "" is an inbound that is not carried: nobody can be on it in NX, so
+		// it is not one the account is missing.
+		if t != "" && !have[t] {
 			sort.Strings(tags)
 			return tags, false
 		}
